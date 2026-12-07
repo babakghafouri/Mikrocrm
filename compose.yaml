@@ -16,6 +16,7 @@ services:
     build: ./backend
     environment:
       DATABASE_URL: postgresql://mikrocrm:${POSTGRES_PASSWORD}@db:5432/mikrocrm
+      CRM_ADMIN_TOKEN: ${CRM_ADMIN_TOKEN:-}
     depends_on:
       db:
         condition: service_healthy
