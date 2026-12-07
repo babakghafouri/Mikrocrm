@@ -1,0 +1,1 @@
+*{box-sizing:border-box}body{margin:0;font:16px Tahoma,sans-serif;background:#f1f5f9;color:#17233b}main{display:flex;min-height:100vh}aside{background:#17233b;color:white;padding:28px;width:260px}section{padding:32px;flex:1}article{background:white;padding:24px;border-radius:12px;margin:16px 0}@media(max-width:600px){main{display:block}aside{width:100%}}
