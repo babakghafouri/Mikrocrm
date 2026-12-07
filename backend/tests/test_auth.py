@@ -1,5 +1,4 @@
-import os
-import time
+from contextlib import contextmanager
 from fastapi.testclient import TestClient
 from app.auth import hash_password, verify_password, issue_token, decode_token
 from app.main import app
@@ -30,4 +29,16 @@ def test_token_requires_secret(monkeypatch):
     assert decode_token("bad.token") is None
 
 def test_login_is_not_open_to_invalid_user(monkeypatch):
-    assert TestClient(app).post("/api/auth/login", json={"username":"seller","password":"bad"}).status_code in (401, 503)
+    class Cursor:
+        def fetchone(self):
+            return None
+    class Connection:
+        def execute(self, *args):
+            return Cursor()
+    @contextmanager
+    def fake_db():
+        yield Connection()
+    monkeypatch.setattr("app.auth._db", fake_db)
+    response = TestClient(app).post("/api/auth/login", json={"username":"seller","password":"bad"})
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Invalid username or password"
