@@ -17,6 +17,9 @@ services:
     environment:
       DATABASE_URL: postgresql://mikrocrm:${POSTGRES_PASSWORD}@db:5432/mikrocrm
       CRM_ADMIN_TOKEN: ${CRM_ADMIN_TOKEN:-}
+      CRM_ROUTERS_FILE: /run/mikrocrm/routers.json
+    volumes:
+      - ./router-config:/run/mikrocrm:ro
     depends_on:
       db:
         condition: service_healthy
