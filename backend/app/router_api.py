@@ -5,7 +5,7 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, SecretStr, TypeAdapter, ValidationError
-from app.core import authorize
+from app.core import require_roles
 from app.routeros import RouterOS
 
 class RouterConfig(BaseModel):
@@ -29,7 +29,7 @@ def configurations():
     except (OSError, ValueError, ValidationError):
         raise HTTPException(503, "Router configuration unavailable") from None
 
-api = APIRouter(prefix="/api/crm/routers", dependencies=[Depends(authorize)])
+api = APIRouter(prefix="/api/crm/routers", dependencies=[Depends(require_roles("admin","manager","support"))])
 
 @api.get("")
 def routers(configs: Annotated[list[RouterConfig], Depends(configurations)]):

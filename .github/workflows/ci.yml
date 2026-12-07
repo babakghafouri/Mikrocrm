@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       POSTGRES_PASSWORD: ci-only-password
+      CRM_JWT_SECRET: ci-only-secret-for-compose-validation-only-123456789
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config -q
