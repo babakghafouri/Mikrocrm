@@ -1,4 +1,5 @@
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -39,27 +40,32 @@ def verify_password(password: str, stored: str) -> bool:
             return False
         digest = hashlib.scrypt(password.encode(), salt=_unb64(salt_text), n=2**14, r=8, p=1, dklen=32)
         return hmac.compare_digest(digest, _unb64(digest_text))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, binascii.Error):
         return False
 
 def issue_token(user_id: int, role: str, username: str) -> str:
     now = int(time.time())
-    payload = {"sub": str(user_id), "role": role, "username": username, "iat": now, "exp": now + 8 * 60 * 60}
-    body = _b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
-    signature = _b64(hmac.new(_jwt_secret(), body.encode(), hashlib.sha256).digest())
-    return body + "." + signature
+    header = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":"), sort_keys=True).encode())
+    payload = _b64(json.dumps({"sub": str(user_id), "role": role, "username": username, "iat": now, "exp": now + 8 * 60 * 60}, separators=(",", ":"), sort_keys=True).encode())
+    signing_input = header + "." + payload
+    signature = _b64(hmac.new(_jwt_secret(), signing_input.encode(), hashlib.sha256).digest())
+    return signing_input + "." + signature
 
 def decode_token(token: str):
     try:
-        body, signature = token.split(".", 1)
-        expected = hmac.new(_jwt_secret(), body.encode(), hashlib.sha256).digest()
+        header_text, body, signature = token.split(".")
+        header = json.loads(_unb64(header_text))
+        if header != {"alg": "HS256", "typ": "JWT"}:
+            return None
+        signing_input = header_text + "." + body
+        expected = hmac.new(_jwt_secret(), signing_input.encode(), hashlib.sha256).digest()
         if not hmac.compare_digest(expected, _unb64(signature)):
             return None
         payload = json.loads(_unb64(body))
         if int(payload["exp"]) <= int(time.time()) or int(payload["sub"]) <= 0 or payload["role"] not in ROLES:
             return None
         return payload
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError, HTTPException):
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError, HTTPException, binascii.Error):
         return None
 
 class Login(BaseModel):
@@ -92,7 +98,9 @@ def bootstrap_admin():
     with _db() as conn:
         count = conn.execute("SELECT count(*) AS n FROM crm_users WHERE role='admin'").fetchone()["n"]
         if count == 0:
-            conn.execute("INSERT INTO crm_users(username,password_hash,role) VALUES (%s,%s,'admin') ON CONFLICT (username) DO NOTHING", (username, encoded))
+            inserted = conn.execute("INSERT INTO crm_users(username,password_hash,role) VALUES (%s,%s,'admin') ON CONFLICT (username) DO NOTHING RETURNING id", (username, encoded)).fetchone()
+            if not inserted:
+                raise RuntimeError("Bootstrap username already exists; choose a different username")
 
 @router.post("/login")
 def login(body: Login):
@@ -131,10 +139,7 @@ def users(_admin=Depends(require_admin)):
 @router.post("/users", status_code=201)
 def create_user(body: NewUser, _admin=Depends(require_admin)):
     username = body.username.strip().lower()
-    try:
-        password_hash = hash_password(body.password)
-    except ValueError:
-        raise HTTPException(422, "Password must contain at least 14 characters") from None
+    password_hash = hash_password(body.password)
     with _db() as conn:
         try:
             return conn.execute("INSERT INTO crm_users(username,password_hash,role) VALUES (%s,%s,%s) RETURNING id,username,role,is_active,created_at", (username,password_hash,body.role)).fetchone()

@@ -22,6 +22,13 @@ def authorize(authorization: Annotated[str | None, Header()] = None):
         raise HTTPException(401, "Unauthorized")
     return user
 
+def require_roles(*roles):
+    def dependency(user=Depends(authorize)):
+        if user["role"] not in roles:
+            raise HTTPException(403, "Insufficient role")
+        return user
+    return dependency
+
 router = APIRouter(prefix="/api/crm", dependencies=[Depends(authorize)])
 
 SCHEMA = """
@@ -81,32 +88,32 @@ class Sale(BaseModel):
     paid: int = Field(ge=0, le=10**14)
     idempotency_key: str = Field(min_length=16, max_length=100)
 
-@router.get("/customers")
+@router.get("/customers", dependencies=[Depends(require_roles("admin","manager","sales","support"))])
 def customers():
     with db() as conn:
         return conn.execute("SELECT * FROM crm_customers ORDER BY id DESC LIMIT 500").fetchall()
 
-@router.post("/customers", status_code=201)
+@router.post("/customers", status_code=201, dependencies=[Depends(require_roles("admin","manager","sales"))])
 def add_customer(body: Customer):
     with db() as conn:
         return conn.execute("INSERT INTO crm_customers(name,phone) VALUES (%s,%s) RETURNING *", (body.name,body.phone)).fetchone()
 
-@router.get("/plans")
+@router.get("/plans", dependencies=[Depends(require_roles("admin","manager","sales","support"))])
 def plans():
     with db() as conn:
         return conn.execute("SELECT * FROM crm_plans ORDER BY id DESC LIMIT 500").fetchall()
 
-@router.post("/plans", status_code=201)
+@router.post("/plans", status_code=201, dependencies=[Depends(require_roles("admin","manager"))])
 def add_plan(body: Plan):
     with db() as conn:
         return conn.execute("INSERT INTO crm_plans(name,profile,price,duration_days) VALUES (%s,%s,%s,%s) RETURNING *", (body.name,body.profile,body.price,body.duration_days)).fetchone()
 
-@router.get("/sales")
+@router.get("/sales", dependencies=[Depends(require_roles("admin","manager","sales"))])
 def sales():
     with db() as conn:
         return conn.execute("SELECT * FROM crm_sales ORDER BY id DESC LIMIT 500").fetchall()
 
-@router.post("/sales")
+@router.post("/sales", dependencies=[Depends(require_roles("admin","manager","sales"))])
 def add_sale(body: Sale):
     with db() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s)::bigint)", (body.idempotency_key,))
@@ -123,7 +130,7 @@ def add_sale(body: Sale):
             raise HTTPException(422, "Payment exceeds price")
         return conn.execute("INSERT INTO crm_sales(customer_id,plan_id,amount,paid,idempotency_key) VALUES (%s,%s,%s,%s,%s) RETURNING *", (body.customer_id,body.plan_id,plan["price"],body.paid,body.idempotency_key)).fetchone()
 
-@router.get("/summary")
+@router.get("/summary", dependencies=[Depends(require_roles("admin","manager"))])
 def summary():
     with db() as conn:
         return conn.execute("SELECT count(*) AS sales, coalesce(sum(amount),0) AS total, coalesce(sum(paid),0) AS received, coalesce(sum(amount-paid),0) AS debt FROM crm_sales").fetchone()
