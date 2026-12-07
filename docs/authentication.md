@@ -1,0 +1,6 @@
+# Individual CRM accounts and roles
+Set CRM_JWT_SECRET to a unique random secret of at least 32 characters. On the first database initialization only, optionally set CRM_BOOTSTRAP_ADMIN_USERNAME and CRM_BOOTSTRAP_ADMIN_PASSWORD (14+ characters) to create the first administrator. Remove the bootstrap password from the runtime environment after the first successful initialization. The bootstrap process never resets an existing admin password.
+
+POST /api/auth/login accepts username/password and returns an 8-hour bearer token. GET /api/auth/me returns the current account. Administrators can list/create users and change role or active status through /api/auth/users. Supported roles: admin, manager, sales, support. User passwords are stored as salted scrypt hashes. Account deactivation and role changes are checked against the database on every authenticated request, so existing tokens stop working after the change.
+
+The existing CRM_ADMIN_TOKEN remains as a temporary compatibility credential for the original single-admin setup. Set it empty after migrating to individual accounts. Do not expose the API directly to the public internet without TLS, rate limiting at the reverse proxy, secure secret storage and an operational backup policy. There is no password reset or MFA flow yet.

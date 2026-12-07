@@ -8,13 +8,31 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 def authorize(authorization: Annotated[str | None, Header()] = None):
-    token = os.environ.get("CRM_ADMIN_TOKEN", "")
-    if len(token) < 32 or not secrets.compare_digest(authorization or "", "Bearer " + token):
+    token = (authorization or "").removeprefix("Bearer ").strip()
+    legacy = os.environ.get("CRM_ADMIN_TOKEN", "")
+    if len(legacy) >= 32 and secrets.compare_digest(token, legacy):
+        return {"role": "admin", "username": "legacy-admin"}
+    from app.auth import decode_token
+    payload = decode_token(token) if token else None
+    if not payload:
         raise HTTPException(401, "Unauthorized")
+    with db() as conn:
+        user = conn.execute("SELECT id,username,role,is_active FROM crm_users WHERE id=%s", (int(payload["sub"]),)).fetchone()
+    if not user or not user["is_active"]:
+        raise HTTPException(401, "Unauthorized")
+    return user
 
 router = APIRouter(prefix="/api/crm", dependencies=[Depends(authorize)])
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS crm_users (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ username text NOT NULL UNIQUE,
+ password_hash text NOT NULL,
+ role text NOT NULL CHECK (role IN ('admin','manager','sales','support')),
+ is_active boolean NOT NULL DEFAULT true,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS crm_customers (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  name text NOT NULL, phone text NOT NULL DEFAULT '',

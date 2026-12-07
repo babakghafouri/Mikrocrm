@@ -1,0 +1,33 @@
+import os
+import time
+from fastapi.testclient import TestClient
+from app.auth import hash_password, verify_password, issue_token, decode_token
+from app.main import app
+
+def test_password_hash_and_verify():
+    hashed = hash_password("correct horse battery staple")
+    assert hashed.startswith("scrypt$")
+    assert verify_password("correct horse battery staple", hashed)
+    assert not verify_password("wrong password", hashed)
+
+def test_password_policy():
+    try:
+        hash_password("short")
+        assert False
+    except ValueError:
+        assert True
+
+def test_signed_token_and_tamper(monkeypatch):
+    monkeypatch.setenv("CRM_JWT_SECRET", "s"*48)
+    token = issue_token(7, "sales", "seller")
+    payload = decode_token(token)
+    assert payload["sub"] == "7"
+    assert payload["role"] == "sales"
+    assert decode_token(token[:-1] + ("A" if token[-1] != "A" else "B")) is None
+
+def test_token_requires_secret(monkeypatch):
+    monkeypatch.delenv("CRM_JWT_SECRET", raising=False)
+    assert decode_token("bad.token") is None
+
+def test_login_is_not_open_to_invalid_user(monkeypatch):
+    assert TestClient(app).post("/api/auth/login", json={"username":"seller","password":"bad"}).status_code in (401, 503)
