@@ -1,7 +1,15 @@
 import os
+from contextlib import asynccontextmanager
 import psycopg
 from fastapi import FastAPI, HTTPException
-app = FastAPI(title="MikroCRM", version="0.1.0")
+from app.core import router, initialize
+@asynccontextmanager
+async def lifespan(app):
+    if os.environ.get("DATABASE_URL"):
+        initialize()
+    yield
+app = FastAPI(title="MikroCRM", version="0.2.0", lifespan=lifespan)
+app.include_router(router)
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
