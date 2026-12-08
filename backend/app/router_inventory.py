@@ -1,0 +1,181 @@
+"""Web-managed router inventory. All upstream operations are read-only."""
+import ipaddress
+import os
+import ssl
+from uuid import uuid4
+
+import httpx
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, Field, SecretStr
+
+from app.core import db, require_roles
+from app.router_api import projected, singleton
+from app.routeros import RouterOS
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS crm_router_inventory (
+ id text PRIMARY KEY, label text NOT NULL, host text NOT NULL,
+ port integer NOT NULL, service_role text NOT NULL,
+ username text NOT NULL, encrypted_password text NOT NULL,
+ ca_pem text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS crm_router_audit (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ router_id text NOT NULL, actor text NOT NULL, action text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+"""
+PUBLIC = "id,label,host,port,service_role,username,created_at"
+
+def initialize_inventory():
+    with db() as conn:
+        conn.execute(SCHEMA)
+
+class SafeRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        async def safe(request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                raise HTTPException(422, "Invalid router configuration") from None
+        return safe
+
+admin = require_roles("admin")
+api = APIRouter(prefix="/api/crm/router-inventory", dependencies=[Depends(admin)], route_class=SafeRoute)
+
+class RouterInput(BaseModel):
+    label: str = Field(min_length=1, max_length=100)
+    host: str = Field(min_length=1, max_length=45)
+    port: int = Field(default=443, ge=1, le=65535)
+    service_role: str = Field(default="both", pattern="^(nas|user-manager|both)$")
+    username: str = Field(min_length=1, max_length=128)
+    password: SecretStr | None = None
+    ca_pem: str = Field(default="", max_length=32768)
+
+def target(host, port):
+    try:
+        ip = ipaddress.IPv4Address(host)
+        networks = [ipaddress.IPv4Network(n.strip(), strict=True) for n in os.getenv("CRM_ROUTER_ALLOWED_CIDRS", "").split(",") if n.strip()]
+        ports = {int(p) for p in os.getenv("CRM_ROUTER_ALLOWED_PORTS", "443").split(",")}
+        if (ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified
+            or ip.is_reserved or not any(ip in n for n in networks) or port not in ports):
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(422, "Router IP or port is outside the configured allowlist") from None
+    return f"https://{ip}:{port}"
+
+def cipher():
+    try:
+        return Fernet(os.environ["CRM_ROUTER_ENCRYPTION_KEY"].encode("ascii"))
+    except (KeyError, ValueError, UnicodeError):
+        raise HTTPException(503, "Router encryption key is not configured") from None
+
+def context(ca_pem):
+    import certifi
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    if ca_pem:
+        try:
+            ctx.load_verify_locations(cadata=ca_pem)
+        except (ssl.SSLError, ValueError):
+            raise HTTPException(422, "Invalid CA certificate") from None
+    return ctx
+
+def audit(conn, router_id, actor, action):
+    conn.execute("INSERT INTO crm_router_audit(router_id,actor,action) VALUES (%s,%s,%s)", (router_id,actor,action))
+
+def encrypted(body, old=None):
+    if body.password is None:
+        if old is not None:
+            return old
+        raise HTTPException(422, "Password is required")
+    secret = body.password.get_secret_value()
+    if not 1 <= len(secret) <= 512:
+        raise HTTPException(422, "Invalid password length")
+    return cipher().encrypt(secret.encode()).decode()
+
+@api.get("")
+def inventory():
+    with db() as conn:
+        return conn.execute(f"SELECT {PUBLIC} FROM crm_router_inventory ORDER BY label,id").fetchall()
+
+@api.post("", status_code=201)
+def add(body: RouterInput, actor=Depends(admin)):
+    target(body.host,body.port)
+    context(body.ca_pem)
+    password = encrypted(body)
+    router_id = uuid4().hex
+    with db() as conn:
+        row = conn.execute(f"INSERT INTO crm_router_inventory(id,label,host,port,service_role,username,encrypted_password,ca_pem) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {PUBLIC}", (router_id,body.label,body.host,body.port,body.service_role,body.username,password,body.ca_pem)).fetchone()
+        audit(conn,router_id,actor["username"],"create")
+        return row
+
+@api.put("/{router_id}")
+def edit(router_id: str, body: RouterInput, actor=Depends(admin)):
+    target(body.host,body.port)
+    context(body.ca_pem)
+    with db() as conn:
+        old = conn.execute("SELECT * FROM crm_router_inventory WHERE id=%s FOR UPDATE",(router_id,)).fetchone()
+        if not old:
+            raise HTTPException(404,"Router not found")
+        if body.password is None and (body.host,body.port,body.username,body.ca_pem) != (old["host"],old["port"],old["username"],old["ca_pem"]):
+            raise HTTPException(422,"Re-enter password when connection or trust settings change")
+        password = encrypted(body,old["encrypted_password"])
+        row = conn.execute(f"UPDATE crm_router_inventory SET label=%s,host=%s,port=%s,service_role=%s,username=%s,encrypted_password=%s,ca_pem=%s WHERE id=%s RETURNING {PUBLIC}",(body.label,body.host,body.port,body.service_role,body.username,password,body.ca_pem,router_id)).fetchone()
+        audit(conn,router_id,actor["username"],"update")
+        return row
+
+@api.get("/{router_id}/ca")
+def certificate(router_id: str):
+    with db() as conn:
+        row = conn.execute("SELECT ca_pem FROM crm_router_inventory WHERE id=%s",(router_id,)).fetchone()
+    if not row:
+        raise HTTPException(404,"Router not found")
+    return row
+
+@api.delete("/{router_id}")
+def remove(router_id: str, actor=Depends(admin)):
+    with db() as conn:
+        row = conn.execute("DELETE FROM crm_router_inventory WHERE id=%s RETURNING id",(router_id,)).fetchone()
+        if not row:
+            raise HTTPException(404,"Router not found")
+        audit(conn,router_id,actor["username"],"delete")
+    return {"deleted": True}
+
+def check(row):
+    url = target(row["host"],row["port"])
+    try:
+        password = cipher().decrypt(row["encrypted_password"].encode()).decode()
+    except InvalidToken:
+        raise HTTPException(503,"Router credentials cannot be decrypted") from None
+    try:
+        with RouterOS(url,row["username"],password,verify=context(row["ca_pem"])) as client:
+            result = {"identity":singleton(client.identity(),("name",)), "resource":singleton(client.resource(),("version",))}
+            if row["service_role"] != "nas":
+                result["users"] = projected(client.users(),(".id","name","disabled"))
+                result["profiles"] = projected(client.profiles(),(".id","name","validity","starts-when"))
+            return result
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        if code in (401,403):
+            raise HTTPException(502,"Router authentication or permissions failed") from None
+        raise HTTPException(502,"Router or User Manager endpoint returned an error") from None
+    except httpx.TimeoutException:
+        raise HTTPException(504,"Router connection timed out") from None
+    except httpx.ConnectError:
+        raise HTTPException(502,"Router unreachable or TLS verification failed") from None
+    except (httpx.HTTPError,ValueError):
+        raise HTTPException(502,"Unexpected router response") from None
+
+@api.post("/{router_id}/test")
+def test_connection(router_id: str, actor=Depends(admin)):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM crm_router_inventory WHERE id=%s",(router_id,)).fetchone()
+        if not row:
+            raise HTTPException(404,"Router not found")
+        audit(conn,router_id,actor["username"],"test_requested")
+    return check(row)
