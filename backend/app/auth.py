@@ -18,7 +18,10 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 def _unb64(value: str) -> bytes:
-    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    decoded = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    if _b64(decoded) != value:
+        raise ValueError("Non-canonical base64url")
+    return decoded
 
 def _jwt_secret() -> bytes:
     secret = os.environ.get("CRM_JWT_SECRET", "")
