@@ -109,6 +109,7 @@ def add(body: RouterInput, actor=Depends(admin)):
     context(body.ca_pem)
     password = encrypted(body)
     router_id = uuid4().hex
+    check({"host":body.host,"port":body.port,"username":body.username,"encrypted_password":password,"ca_pem":body.ca_pem,"service_role":body.service_role})
     with db() as conn:
         row = conn.execute(f"INSERT INTO crm_router_inventory(id,label,host,port,service_role,username,encrypted_password,ca_pem) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {PUBLIC}", (router_id,body.label,body.host,body.port,body.service_role,body.username,password,body.ca_pem)).fetchone()
         audit(conn,router_id,actor["username"],"create")
