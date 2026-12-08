@@ -46,6 +46,10 @@ function App(){
    const result=await api<{access_token:string}>('/api/auth/login','','POST',{username,password});
    setPassword('');setToken(result.access_token);await refresh(result.access_token);
  })}
+ async function preflight(){await run(async()=>{
+   const result=await api<{tls_verified:boolean;tls_version:string;fingerprint_sha256:string;expires_at:string}>(base+'/preflight',token,'POST',{host:form.host,port:form.port,ca_pem:form.ca_pem});
+   setNotice('گواهی معتبر است؛ '+result.tls_version+' · انقضا: '+result.expires_at.slice(0,10)+' · SHA256: '+result.fingerprint_sha256);
+ })}
  async function save(e:React.FormEvent){e.preventDefault();await run(async()=>{
    const payload={...form,password:form.password||null};
    await api<Router>(edit?base+'/'+edit:base,token,edit?'PUT':'POST',payload);
@@ -77,6 +81,7 @@ function App(){
  <details><summary>گواهی خصوصی یا خودامضا (در صورت نیاز)</summary><label>گواهی CA معتبر (PEM، اختیاری) <textarea dir="ltr" rows={5} maxLength={32768} value={form.ca_pem} onChange={e=>field('ca_pem',e.target.value)}/></label>
  <label>بارگذاری گواهی CA <input type="file" accept=".crt,.pem,.cer" onChange={async e=>{const f=e.target.files?.[0];if(f){if(f.size>32768){setError('حجم گواهی بیش از حد مجاز است');return}try{field('ca_pem',await f.text())}catch{setError('خواندن گواهی ممکن نیست')}}}}/></label>
  </details><p>اتصال جدید پیش از ذخیره با HTTPS معتبر بررسی می‌شود. برای گواهی خصوصی، تنظیمات گواهی را باز کنید. راه‌اندازی خودکار API هنوز فعال نیست.</p>
+ <button type="button" disabled={busy||!form.host} onClick={preflight}>بررسی امنیت اتصال (بدون رمز عبور)</button>
  <button disabled={busy}>{edit?'ذخیره تغییرات':'بررسی اتصال و ثبت روتر'}</button> <button type="button" disabled={busy} onClick={clear}>پاک کردن فرم</button></form></article>
  <article><h2>روترهای ثبت‌شده در وب</h2><button disabled={busy} onClick={()=>run(()=>refresh())}>به‌روزرسانی</button>
  {rows.length===0&&<p>هنوز روتری از وب اضافه نشده است.</p>}
