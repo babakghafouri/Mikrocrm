@@ -2,6 +2,9 @@
 import ipaddress
 import os
 import ssl
+import socket
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from uuid import uuid4
 
 import httpx
@@ -97,6 +100,30 @@ def encrypted(body, old=None):
     if not 1 <= len(secret) <= 512:
         raise HTTPException(422, "Invalid password length")
     return cipher().encrypt(secret.encode()).decode()
+
+class PreflightInput(BaseModel):
+    host: str = Field(min_length=1, max_length=45)
+    port: int = Field(default=443, ge=1, le=65535)
+    ca_pem: str = Field(default="", max_length=32768)
+
+@api.post("/preflight")
+def preflight(body: PreflightInput):
+    """Check TLS without transmitting credentials or changing the router."""
+    target(body.host, body.port)
+    ctx = context(body.ca_pem)
+    try:
+        with socket.create_connection((body.host, body.port), timeout=5) as raw:
+            with ctx.wrap_socket(raw, server_hostname=body.host) as tls:
+                cert = x509.load_der_x509_certificate(tls.getpeercert(binary_form=True))
+                return {"tls_verified": True, "tls_version": tls.version(),
+                        "fingerprint_sha256": cert.fingerprint(hashes.SHA256()).hex(),
+                        "expires_at": cert.not_valid_after_utc.isoformat()}
+    except ssl.SSLCertVerificationError:
+        raise HTTPException(422, "Certificate trust or IP verification failed; provide a trusted CA") from None
+    except (TimeoutError, socket.timeout):
+        raise HTTPException(504, "Router connection timed out") from None
+    except (OSError, ValueError):
+        raise HTTPException(502, "HTTPS service unavailable") from None
 
 @api.get("")
 def inventory():
