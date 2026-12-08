@@ -3,11 +3,11 @@ import httpx
 
 class RouterOS:
     """Read-only REST adapter; credentials supplied by trusted server configuration."""
-    def __init__(self, base_url: str, username: str, password: str, transport=None):
+    def __init__(self, base_url: str, username: str, password: str, transport=None, verify=True):
         url = urlsplit(base_url)
         if url.scheme != "https" or not url.hostname or url.username is not None or url.password is not None or url.path not in ("", "/") or url.query or url.fragment:
             raise ValueError("A plain HTTPS router origin is required")
-        self.client = httpx.Client(base_url=base_url.rstrip("/") + "/rest/", auth=(username, password), timeout=5, verify=True, follow_redirects=False, trust_env=False, transport=transport)
+        self.client = httpx.Client(base_url=base_url.rstrip("/") + "/rest/", auth=(username, password), timeout=5, verify=verify, follow_redirects=False, trust_env=False, transport=transport)
     def __enter__(self):
         return self
     def __exit__(self, *args):
