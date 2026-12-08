@@ -5,6 +5,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from cryptography.fernet import Fernet
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from psycopg import sql
 
@@ -46,6 +47,15 @@ def test_inventory_lifecycle(pg, monkeypatch):
     payload = {"label": "lab", "host": "192.168.171.1", "port": 443,
                "service_role": "both", "username": "reader", "password": "test-secret"}
     assert client.get(BASE).status_code == 401
+    def unreachable(row):
+        raise HTTPException(504, "Router connection timed out")
+    monkeypatch.setattr(inv, "check", unreachable)
+    assert client.post(BASE, headers=headers, json=payload).status_code == 504
+    assert client.get(BASE, headers=headers).json() == []
+    def verified(row):
+        assert inv.cipher().decrypt(row["encrypted_password"].encode()).decode() == payload["password"]
+        return {"identity": {"name": row.get("label", "lab")}}
+    monkeypatch.setattr(inv, "check", verified)
     created = client.post(BASE, headers=headers, json=payload)
     assert created.status_code == 201, created.text
     assert "test-secret" not in created.text

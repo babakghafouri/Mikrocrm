@@ -18,6 +18,7 @@ async function api<T>(path:string,token:string,method='GET',body?:unknown):Promi
 }
 
 function App(){
+ const [advanced,setAdvanced]=useState(false);
  const [status,setStatus]=useState('در حال بررسی');
  const [token,setToken]=useState('');
  const [username,setUsername]=useState('');
@@ -37,7 +38,7 @@ function App(){
  }
  async function refresh(t=token){setRows(await api<Router[]>(base,t))}
  function field<K extends keyof Form>(key:K,value:Form[K]){setForm(f=>({...f,[key]:value}))}
- function clear(){setForm({...blank});setEdit('')}
+ function clear(){setForm({...blank});setEdit('');setAdvanced(false)}
  function logout(){setToken('');setRows([]);setSnapshot(null);setTested('');clear();setPassword('');setNotice('');setError('')}
  async function login(e:React.FormEvent){e.preventDefault();await run(async()=>{
    const result=await api<{access_token:string}>('/api/auth/login','','POST',{username,password});
@@ -46,11 +47,11 @@ function App(){
  async function save(e:React.FormEvent){e.preventDefault();await run(async()=>{
    const payload={...form,password:form.password||null};
    await api<Router>(edit?base+'/'+edit:base,token,edit?'PUT':'POST',payload);
-   clear();setSnapshot(null);setTested('');await refresh();setNotice('اطلاعات روتر ذخیره شد؛ اکنون اتصال را آزمایش کنید.');
+   clear();setSnapshot(null);setTested('');await refresh();setNotice('اطلاعات روتر ذخیره شد. برای مشاهده کاربران و پروفایل‌ها، تست اتصال را انتخاب کنید.');
  })}
  async function begin(r:Router){await run(async()=>{
    const ca=await api<{ca_pem:string}>(base+'/'+r.id+'/ca',token);
-   setEdit(r.id);setForm({label:r.label,host:r.host,port:r.port,service_role:r.service_role,username:r.username,password:'',ca_pem:ca.ca_pem});
+   setAdvanced(true);setEdit(r.id);setForm({label:r.label,host:r.host,port:r.port,service_role:r.service_role,username:r.username,password:'',ca_pem:ca.ca_pem});
  })}
  async function test(r:Router){await run(async()=>{
    setSnapshot(null);setTested('');const data=await api<Snapshot>(base+'/'+r.id+'/test',token,'POST');
@@ -67,14 +68,14 @@ function App(){
  <article><h2>{edit?'ویرایش روتر':'افزودن روتر'}</h2><form onSubmit={save}>
  <label>نام روتر <input required maxLength={100} value={form.label} onChange={e=>field('label',e.target.value)}/></label>
  <label>آدرس IPv4 <input required dir="ltr" value={form.host} onChange={e=>field('host',e.target.value)} placeholder="192.168.1.1"/></label>
- <label>پورت HTTPS <input type="number" required min={1} max={65535} value={form.port} onChange={e=>field('port',Number(e.target.value))}/></label>
- <label>نقش <select value={form.service_role} onChange={e=>field('service_role',e.target.value)}><option value="both">میکروتیک و User Manager</option><option value="nas">میکروتیک / NAS</option><option value="user-manager">User Manager</option></select></label>
+ <details open={advanced} onToggle={e=>setAdvanced(e.currentTarget.open)}><summary>تنظیمات پیشرفته اتصال (پورت و نقش)</summary><label>پورت HTTPS <input type="number" required min={1} max={65535} value={form.port} onChange={e=>field('port',Number(e.target.value))}/></label>
+ <label>نقش <select value={form.service_role} onChange={e=>field('service_role',e.target.value)}><option value="both">میکروتیک و User Manager</option><option value="nas">میکروتیک / NAS</option><option value="user-manager">User Manager</option></select></label></details>
  <label>نام کاربری API <input required autoComplete="off" value={form.username} onChange={e=>field('username',e.target.value)}/></label>
  <label>رمز عبور API <input type="password" required={!edit} autoComplete="new-password" value={form.password} onChange={e=>field('password',e.target.value)}/></label>
- <label>گواهی CA معتبر (PEM، اختیاری) <textarea dir="ltr" rows={5} maxLength={32768} value={form.ca_pem} onChange={e=>field('ca_pem',e.target.value)}/></label>
+ <details><summary>گواهی خصوصی یا خودامضا (در صورت نیاز)</summary><label>گواهی CA معتبر (PEM، اختیاری) <textarea dir="ltr" rows={5} maxLength={32768} value={form.ca_pem} onChange={e=>field('ca_pem',e.target.value)}/></label>
  <label>بارگذاری گواهی CA <input type="file" accept=".crt,.pem,.cer" onChange={async e=>{const f=e.target.files?.[0];if(f){if(f.size>32768){setError('حجم گواهی بیش از حد مجاز است');return}try{field('ca_pem',await f.text())}catch{setError('خواندن گواهی ممکن نیست')}}}}/></label>
- <p>فقط اتصال HTTPS از قبل فعال و IP مجاز. صدور خودکار گواهی و تنظیم روتر در این نسخه انجام نمی‌شود.</p>
- <button disabled={busy}>ذخیره</button> <button type="button" disabled={busy} onClick={clear}>پاک کردن فرم</button></form></article>
+ </details><p>اتصال جدید پیش از ذخیره با HTTPS معتبر بررسی می‌شود. برای گواهی خصوصی، تنظیمات گواهی را باز کنید. راه‌اندازی خودکار API هنوز فعال نیست.</p>
+ <button disabled={busy}>{edit?'ذخیره تغییرات':'بررسی اتصال و ثبت روتر'}</button> <button type="button" disabled={busy} onClick={clear}>پاک کردن فرم</button></form></article>
  <article><h2>روترهای ثبت‌شده در وب</h2><button disabled={busy} onClick={()=>run(()=>refresh())}>به‌روزرسانی</button>
  {rows.length===0&&<p>هنوز روتری از وب اضافه نشده است.</p>}
  {rows.map(r=><div key={r.id}><h3>{r.label}</h3><p dir="ltr">{r.host}:{r.port} · {r.service_role}</p><button disabled={busy} onClick={()=>test(r)}>تست اتصال</button> <button disabled={busy} onClick={()=>begin(r)}>ویرایش</button> <button disabled={busy} onClick={()=>remove(r)}>حذف</button></div>)}</article>
