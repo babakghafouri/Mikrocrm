@@ -86,6 +86,7 @@ def test_user_manager_crud_routes(configured, monkeypatch):
         def delete_user(self, user_id):
             calls.append(("delete", user_id))
     monkeypatch.setattr(inv, "router_client", lambda row: FakeRouter())
+    monkeypatch.setattr(inv, "audit", lambda *args: None)
     monkeypatch.setattr(inv, "get_inventory_row", lambda router_id: {
         "host": "192.168.171.1", "port": 443, "username": "reader",
         "encrypted_password": inv.cipher().encrypt(b"private").decode(),
