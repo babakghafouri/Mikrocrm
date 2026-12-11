@@ -20,6 +20,8 @@ class RouterOS:
         return self._get("user-manager/profile", {".proplist": ".id,name,name-for-users,comment,validity,starts-when,override-shared-users"})
     def resource(self):
         return self._get("system/resource", {".proplist": "version"})
+    def settings(self):
+        return self._get("user-manager", {".proplist": "enabled,use-profiles"})
     def create_user(self, payload):
         response = self.client.put("user-manager/user", json=payload)
         response.raise_for_status()
