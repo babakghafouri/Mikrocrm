@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS crm_resellers (
  is_active boolean NOT NULL DEFAULT true,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE crm_customers ADD COLUMN IF NOT EXISTS reseller_id bigint REFERENCES crm_resellers(id);
 CREATE TABLE IF NOT EXISTS crm_reseller_ledger (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  reseller_id bigint NOT NULL REFERENCES crm_resellers(id),
@@ -448,10 +449,12 @@ def create_sale(body: SaleCreate, actor=Depends(require_roles("admin","manager",
             if (old["customer_id"],old["plan_id"],old["router_username"],old["reseller_id"],old["initial_paid"]) != (body.customer_id,body.plan_id,body.router_username,reseller_id,body.paid):
                 raise HTTPException(409, "Idempotency key conflict")
             return _sale_view(conn, old["id"])
-        customer = conn.execute("SELECT id FROM crm_customers WHERE id=%s", (body.customer_id,)).fetchone()
+        customer = conn.execute("SELECT id,reseller_id FROM crm_customers WHERE id=%s", (body.customer_id,)).fetchone()
         plan = conn.execute("SELECT * FROM crm_plans WHERE id=%s AND is_active=true", (body.plan_id,)).fetchone()
         if not customer or not plan:
             raise HTTPException(404, "Customer or active plan not found")
+        if actor["role"] == "reseller" and customer["reseller_id"] != reseller_id:
+            raise HTTPException(403, "Resellers can only sell to customers in their own portfolio")
         if not plan["router_id"]:
             raise HTTPException(409, "Plan is not linked to a User Manager router")
         if body.paid > plan["price"]:
