@@ -10,6 +10,7 @@ from psycopg import sql
 
 from app.main import app
 from app import business_api as biz
+from app.auth import verify_password
 
 @pytest.fixture
 def crm(monkeypatch):
@@ -196,6 +197,11 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
         "current_password":"integration-only-password","new_password":"integration-password-rotated"})
     assert password_change.status_code == 200
     assert client.get("/api/auth/me",headers=headers).status_code == 401
+    with biz.db() as conn:
+        rotated_user = conn.execute("SELECT password_hash,token_version,is_active FROM crm_users WHERE username='integration-admin'").fetchone()
+    assert verify_password("integration-password-rotated",rotated_user["password_hash"])
+    assert rotated_user["token_version"] == 1
+    assert rotated_user["is_active"] is True
     rotated_login = client.post("/api/auth/login",json={
         "username":"integration-admin","password":"integration-password-rotated"})
     assert rotated_login.status_code == 200
