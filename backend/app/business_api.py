@@ -358,7 +358,8 @@ def _provision_sale(sale_id: int, actor_name: str):
                 (sale["reseller_id"],),
             ).fetchone()["balance"]
             if balance < sale["amount"]:
-                raise HTTPException(409, "Reseller credit is insufficient")
+                conn.execute("UPDATE crm_sales SET status='pending_credit',last_error='Reseller credit is insufficient' WHERE id=%s", (sale_id,))
+                return _sale_view(conn, sale_id)
             conn.execute(
                 """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
                    VALUES (%s,%s,'sale_debit',%s,%s,%s,%s)""",
@@ -509,8 +510,14 @@ def add_payment(sale_id: int, body: PaymentCreate, actor=Depends(require_roles("
     with db() as conn:
         return _sale_view(conn, sale_id)
 
-@api.post("/sales/{sale_id}/provision", dependencies=[Depends(require_roles("admin","manager"))])
-def retry_provision(sale_id: int, actor=Depends(require_roles("admin","manager"))):
+@api.post("/sales/{sale_id}/provision", dependencies=[Depends(require_roles("admin","manager","sales","reseller"))])
+def retry_provision(sale_id: int, actor=Depends(require_roles("admin","manager","sales","reseller"))):
+    if actor["role"] == "reseller":
+        reseller = _reseller_for_actor(actor)
+        with db() as conn:
+            sale = conn.execute("SELECT reseller_id FROM crm_sales WHERE id=%s", (sale_id,)).fetchone()
+        if not sale or sale["reseller_id"] != reseller["id"]:
+            raise HTTPException(403, "Cannot provision another reseller's sale")
     return _provision_sale(sale_id, actor["username"])
 
 @api.get("/subscriptions", dependencies=[Depends(require_roles("admin","manager","sales","support","reseller"))])
