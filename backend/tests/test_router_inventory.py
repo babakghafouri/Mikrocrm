@@ -174,10 +174,13 @@ def test_routeros_user_manager_methods_use_rest_verbs():
                 return httpx.Response(200,json={"enabled":"yes","use-profiles":"yes"})
             if request.url.path.endswith("/session"):
                 return httpx.Response(200,json=[])
+            if request.url.path.endswith("/user"):
+                return httpx.Response(200,json=[{".id":"*1","name":"demo","disabled":"no"}])
             return httpx.Response(200,json={".id":"*1"})
         if request.method == "DELETE":
             return httpx.Response(204)
         if request.url.path.endswith("/user-manager/user/monitor"):
+            assert request.read().find(b'"numbers":"*1"') >= 0
             return httpx.Response(200,json=[{"name":"demo","total-download":"1024","total-upload":"512"}])
         return httpx.Response(200,json={".id":"*1"})
     with RouterOS("https://lab.invalid","reader","secret",transport=httpx.MockTransport(handler)) as client:
