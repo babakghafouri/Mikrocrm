@@ -346,8 +346,8 @@ def _refund_reseller_wallet(sale_id: int, actor_name: str, attempt: int):
 def _provision_sale(sale_id: int, actor_name: str):
     with db() as conn:
         sale = conn.execute(
-            """SELECT s.*,p.profile,p.duration_days,p.router_id,p.name AS plan_name,
-                      p.is_active,r.is_active AS reseller_active,r.commission_bps
+            """SELECT s.*,p.profile,p.duration_days,p.router_id,p.name AS plan_name,p.currency,
+                      p.is_active,r.is_active AS reseller_active,r.commission_bps,r.wallet_currency
                FROM crm_sales s JOIN crm_plans p ON p.id=s.plan_id
                LEFT JOIN crm_resellers r ON r.id=s.reseller_id
                WHERE s.id=%s FOR UPDATE OF s""",
@@ -363,6 +363,8 @@ def _provision_sale(sale_id: int, actor_name: str):
             return _sale_view(conn, sale_id)
         if not sale["is_active"]:
             raise HTTPException(409, "Plan is inactive")
+        if sale["reseller_id"] and sale["wallet_currency"] != sale["currency"]:
+            raise HTTPException(409, "Plan currency does not match the reseller wallet currency")
         if sale["reseller_id"] and not sale["wallet_charged"]:
             if not sale["reseller_active"]:
                 raise HTTPException(409, "Reseller account is inactive")
@@ -462,8 +464,12 @@ def create_sale(body: SaleCreate, actor=Depends(require_roles("admin","manager",
             raise HTTPException(409, "Plan is not linked to a User Manager router")
         if body.paid > plan["price"]:
             raise HTTPException(422, "Payment exceeds plan price")
-        if reseller_id and not conn.execute("SELECT id FROM crm_resellers WHERE id=%s AND is_active=true", (reseller_id,)).fetchone():
-            raise HTTPException(404, "Active reseller not found")
+        if reseller_id:
+            reseller = conn.execute("SELECT id,wallet_currency FROM crm_resellers WHERE id=%s AND is_active=true", (reseller_id,)).fetchone()
+            if not reseller:
+                raise HTTPException(404, "Active reseller not found")
+            if reseller["wallet_currency"] != plan["currency"]:
+                raise HTTPException(409, "Plan currency does not match the reseller wallet currency")
         sale = conn.execute(
             """INSERT INTO crm_sales(customer_id,plan_id,amount,paid,initial_paid,idempotency_key,status,reseller_id,router_id,router_username)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
