@@ -335,7 +335,7 @@ def _refund_reseller_wallet(sale_id: int, actor_name: str, attempt: int):
         if commission:
             conn.execute(
                 """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
-                   VALUES (%s,%s,'adjustment',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
+                   VALUES (%s,%s,'commission',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
                 (sale["reseller_id"],-commission,"Reverse commission after failed provisioning",sale_id,"sale-refund-commission-"+str(sale_id)+"-"+str(attempt),actor_name),
             )
         conn.execute("UPDATE crm_sales SET wallet_charged=false WHERE id=%s", (sale_id,))
