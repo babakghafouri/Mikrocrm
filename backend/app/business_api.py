@@ -575,9 +575,12 @@ def sync_subscription(subscription_id: int, actor=Depends(require_roles("admin",
         router = get_inventory_row(sub["router_id"])
         with router_client(router) as client:
             records = client.user_profiles(sub["router_username"])
-        match = next((x for x in records if isinstance(x,dict) and
-                      ((sub["assignment_id"] and x.get(".id")==sub["assignment_id"]) or
-                       (x.get("user")==sub["router_username"] and x.get("profile")==sub["profile_name"]))), None)
+        match = next((x for x in records if isinstance(x,dict) and sub["assignment_id"] and
+                      x.get(".id")==sub["assignment_id"]), None)
+        if not match:
+            candidates = [x for x in records if isinstance(x,dict) and
+                          x.get("user")==sub["router_username"] and x.get("profile")==sub["profile_name"]]
+            match = candidates[-1] if candidates else None
         if not match:
             state = "missing"
             end_time = ""
