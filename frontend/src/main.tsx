@@ -200,7 +200,7 @@ function App(){
  function logout(){setToken('');setRole('');setRows([]);setChecks({});setPage('dashboard');setSnapshot(null);setTested('');setTestedId('');clear();setPassword('');setNotice('');setError('')}
  async function login(e:React.FormEvent){e.preventDefault();await run(async()=>{
    const result=await api<{access_token:string}>('/api/auth/login','','POST',{username,password});
-   setPassword('');setToken(result.access_token);const me=await api<{role:string}>('/api/auth/me',result.access_token);setRole(me.role);await refresh(result.access_token);
+   setPassword('');setToken(result.access_token);const me=await api<{role:string}>('/api/auth/me',result.access_token);setRole(me.role);if(me.role!=='reseller')await refresh(result.access_token);else setRows([]);
  })}
  async function preflight(){await run(async()=>{
    const result=await api<{tls_verified:boolean;tls_version:string;fingerprint_sha256:string;expires_at:string}>(base+'/preflight',token,'POST',{host:form.host,port:form.port,ca_pem:form.ca_pem});
