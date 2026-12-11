@@ -100,7 +100,7 @@ def test_user_manager_crud_routes(configured, monkeypatch):
         {".id": "*1", "name": "demo", "disabled": False}
     ]
     created = client.post(base, headers=headers, json={
-        "name": "new_user", "password": "user-secret", "customer": "admin"
+        "name": "new_user", "password": "user-secret", "group": "default"
     })
     assert created.status_code == 201
     assert "user-secret" not in created.text
