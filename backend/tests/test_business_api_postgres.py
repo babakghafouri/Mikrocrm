@@ -96,6 +96,15 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     credit = client.post(f"/api/crm/business/resellers/{reseller_id}/credit",headers=headers,json={
         "amount":200000,"description":"Initial credit","idempotency_key":"reseller-credit-key-01"})
     assert credit.status_code == 201, credit.text
+    reseller_login = client.post("/api/auth/login",json={"username":"agent01","password":"very-strong-password-123"})
+    assert reseller_login.status_code == 200
+    reseller_headers = {"Authorization":"Bearer "+reseller_login.json()["access_token"]}
+    assert client.get("/api/auth/me",headers=reseller_headers).json()["role"] == "reseller"
+    assert client.get("/api/crm/customers",headers=reseller_headers).status_code == 200
+    assert client.get("/api/crm/business/plans",headers=reseller_headers).status_code == 200
+    assert client.get("/api/crm/router-inventory",headers=reseller_headers).status_code == 403
+    assert client.get("/api/crm/business/resellers/me",headers=reseller_headers).status_code == 200
+    assert client.get("/api/crm/business/resellers",headers=reseller_headers).status_code == 403
     reseller_sale = client.post("/api/crm/business/sales",headers=headers,json={
         "customer_id":customer_id,"plan_id":plan_id,"router_username":"subscriber01",
         "paid":100000,"reseller_id":reseller_id,"idempotency_key":"reseller-sale-key-0001"})
