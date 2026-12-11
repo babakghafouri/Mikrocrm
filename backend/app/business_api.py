@@ -90,7 +90,7 @@ class PlanCreate(BaseModel):
     router_id: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=120)
     profile: str = Field(min_length=1, max_length=128)
-    price: int = Field(ge=0, le=10**14)
+    price: int = Field(gt=0, le=10**14)
     duration_days: int = Field(gt=0, le=3650)
     currency: str = Field(default="IRR", pattern=r"^[A-Z]{3}$")
 
