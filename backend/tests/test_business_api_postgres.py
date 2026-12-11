@@ -1,0 +1,103 @@
+"""PostgreSQL integration coverage for plans, sales, reseller balances and subscriptions."""
+import os
+from uuid import uuid4
+
+import psycopg
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from psycopg import sql
+
+from app.main import app
+from app import business_api as biz
+
+@pytest.fixture
+def crm(monkeypatch):
+    dsn = os.getenv("CRM_TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Set CRM_TEST_DATABASE_URL to a disposable test database")
+    schema = "test_business_" + uuid4().hex
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        try:
+            monkeypatch.setenv("DATABASE_URL", psycopg.conninfo.make_conninfo(dsn, options="-c search_path=" + schema))
+            monkeypatch.setenv("CRM_ROUTER_ALLOWED_CIDRS", "192.168.171.1/32")
+            monkeypatch.setenv("CRM_ROUTER_ENCRYPTION_KEY", Fernet.generate_key().decode())
+            monkeypatch.setenv("CRM_JWT_SECRET", "integration-only-jwt-secret-" + uuid4().hex)
+            monkeypatch.setenv("CRM_ADMIN_TOKEN", "")
+            monkeypatch.setenv("CRM_BOOTSTRAP_ADMIN_USERNAME", "business-admin")
+            monkeypatch.setenv("CRM_BOOTSTRAP_ADMIN_PASSWORD", "integration-only-password")
+            with TestClient(app) as client:
+                login = client.post("/api/auth/login", json={"username":"business-admin","password":"integration-only-password"})
+                assert login.status_code == 200
+                headers = {"Authorization":"Bearer "+login.json()["access_token"]}
+                yield client, headers
+        finally:
+            conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
+    client, headers = crm
+    class FakeRouter:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def users(self): return [{"name":"subscriber01"}]
+        def profiles(self): return [{"name":"basic-30d"}]
+        def assign_profile(self, username, profile):
+            assert (username,profile)==("subscriber01","basic-30d")
+            return [{".id":"*up1","user":username,"profile":profile,"end-time":"2026-12-31 23:59:59","state":"running"}]
+        def user_profiles(self, username=None):
+            return [{".id":"*up1","user":username,"profile":"basic-30d","end-time":"2026-12-31 23:59:59","state":"running"}]
+    monkeypatch.setattr(biz, "_plan_profile_exists", lambda *args: None)
+    monkeypatch.setattr(biz, "router_client", lambda row: FakeRouter())
+    with biz.db() as conn:
+        conn.execute(
+            """INSERT INTO crm_router_inventory(id,label,host,port,service_role,username,encrypted_password,ca_pem)
+               VALUES ('router1','Test router','192.168.171.1',443,'both','api','encrypted','')"""
+        )
+    customer = client.post("/api/crm/customers",headers=headers,json={"name":"Customer One","phone":"09120000000"})
+    assert customer.status_code == 201
+    customer_id = customer.json()["id"]
+    plan = client.post("/api/crm/business/plans",headers=headers,json={
+        "router_id":"router1","name":"30 Day Basic","profile":"basic-30d",
+        "price":100000,"duration_days":30,"currency":"IRR"})
+    assert plan.status_code == 201, plan.text
+    plan_id = plan.json()["id"]
+
+    partial = client.post("/api/crm/business/sales",headers=headers,json={
+        "customer_id":customer_id,"plan_id":plan_id,"router_username":"subscriber01",
+        "paid":40000,"idempotency_key":"sale-partial-key-0001"})
+    assert partial.status_code == 201, partial.text
+    assert partial.json()["status"] == "pending_payment"
+    sale_id = partial.json()["id"]
+    paid = client.post(f"/api/crm/business/sales/{sale_id}/payments",headers=headers,json={
+        "amount":60000,"method":"cash","reference":"cash desk",
+        "idempotency_key":"payment-rest-key-0001"})
+    assert paid.status_code == 200, paid.text
+    assert paid.json()["status"] == "active"
+    subscriptions = client.get("/api/crm/business/subscriptions",headers=headers)
+    assert subscriptions.status_code == 200
+    assert len(subscriptions.json()) == 1
+    assert subscriptions.json()[0]["assignment_id"] == "*up1"
+
+    reseller = client.post("/api/crm/business/resellers",headers=headers,json={
+        "username":"agent01","password":"very-strong-password-123",
+        "name":"Agent One","phone":"09121111111","commission_bps":500})
+    assert reseller.status_code == 201, reseller.text
+    reseller_id = reseller.json()["id"]
+    credit = client.post(f"/api/crm/business/resellers/{reseller_id}/credit",headers=headers,json={
+        "amount":200000,"description":"Initial credit","idempotency_key":"reseller-credit-key-01"})
+    assert credit.status_code == 201, credit.text
+    reseller_sale = client.post("/api/crm/business/sales",headers=headers,json={
+        "customer_id":customer_id,"plan_id":plan_id,"router_username":"subscriber01",
+        "paid":100000,"reseller_id":reseller_id,"idempotency_key":"reseller-sale-key-0001"})
+    assert reseller_sale.status_code == 201, reseller_sale.text
+    assert reseller_sale.json()["status"] == "active"
+    ledger = client.get(f"/api/crm/business/resellers/{reseller_id}/ledger",headers=headers)
+    assert ledger.status_code == 200
+    assert [x["entry_type"] for x in ledger.json()] == ["credit","sale_debit","commission"]
+    summary = client.get("/api/crm/business/accounting/summary",headers=headers)
+    assert summary.status_code == 200
+    assert summary.json()["sales"]["sale_count"] == 2
+    assert summary.json()["sales"]["received"] == 200000
+    assert summary.json()["sales"]["receivable"] == 0
+    assert client.get("/api/crm/business/accounting/ledger",headers=headers).status_code == 200
