@@ -449,7 +449,8 @@ def check(row):
         raise HTTPException(503,"Router credentials cannot be decrypted") from None
     try:
         with RouterOS(url,row["username"],password,verify=context(row["ca_pem"])) as client:
-            result = {"identity":singleton(client.identity(),("name",)), "resource":singleton(client.resource(),("version",))}
+            settings = singleton(client.settings(),("enabled","use-profiles"))
+            result = {"identity":singleton(client.identity(),("name",)), "resource":singleton(client.resource(),("version",)), "user_manager":settings}
             if row["service_role"] != "nas":
                 result["users"] = projected(client.users(),(".id","name","disabled"))
                 result["profiles"] = projected(client.profiles(),(".id","name","validity","starts-when"))
