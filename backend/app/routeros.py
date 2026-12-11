@@ -56,6 +56,8 @@ class RouterOS:
         return self._get("user-manager/session", {".proplist": ".id,user,started,ended,active,download,upload,uptime,calling-station-id,nas-ip-address,status"})
     def monitor_user(self, username):
         users = self.users()
+        if isinstance(users,dict):
+            users = [users]
         match = next((user for user in users if isinstance(user,dict) and user.get("name")==username),None)
         if not match:
             raise ValueError("User Manager username not found")
