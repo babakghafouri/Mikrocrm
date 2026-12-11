@@ -192,3 +192,10 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert cancelled.status_code == 200
     cancelled_subs = client.get("/api/crm/business/subscriptions",headers=headers).json()
     assert next(x for x in cancelled_subs if x["id"] == renewed_sub["id"])["state"] == "cancelled"
+    password_change = client.post("/api/auth/change-password",headers=headers,json={
+        "current_password":"integration-only-password","new_password":"integration-password-rotated"})
+    assert password_change.status_code == 200
+    assert client.get("/api/auth/me",headers=headers).status_code == 401
+    rotated_login = client.post("/api/auth/login",json={
+        "username":"integration-admin","password":"integration-password-rotated"})
+    assert rotated_login.status_code == 200
