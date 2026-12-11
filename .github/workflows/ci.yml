@@ -59,7 +59,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config -q
-      - run: docker compose up -d --build
+      - name: Build and start Compose stack with registry retry
+        run: |
+          for attempt in 1 2 3; do
+            if docker compose up -d --build; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              docker compose down -v || true
+              sleep $((attempt * 10))
+            fi
+          done
+          exit 1
       - run: curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/api/ready
       - if: always()
         run: docker compose logs && docker compose down -v
