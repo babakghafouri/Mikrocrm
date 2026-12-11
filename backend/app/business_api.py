@@ -41,6 +41,8 @@ ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS router_id text;
 ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS router_username text;
 ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS wallet_charged boolean NOT NULL DEFAULT false;
 ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS last_error text NOT NULL DEFAULT '';
+ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS initial_paid bigint NOT NULL DEFAULT 0;
+ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS provision_attempts integer NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS crm_payments (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  sale_id bigint NOT NULL REFERENCES crm_sales(id),
@@ -303,7 +305,7 @@ def reseller_ledger(reseller_id: int, actor=Depends(require_roles("admin","manag
             (reseller_id,),
         ).fetchall()
 
-def _refund_reseller_wallet(sale_id: int, actor_name: str):
+def _refund_reseller_wallet(sale_id: int, actor_name: str, attempt: int):
     with db() as conn:
         sale = conn.execute(
             """SELECT s.reseller_id,s.amount,s.wallet_charged,r.commission_bps
@@ -316,14 +318,14 @@ def _refund_reseller_wallet(sale_id: int, actor_name: str):
         conn.execute(
             """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
                VALUES (%s,%s,'adjustment',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
-            (sale["reseller_id"],sale["amount"],"Refund after failed provisioning",sale_id,"sale-refund-debit-"+str(sale_id),actor_name),
+            (sale["reseller_id"],sale["amount"],"Refund after failed provisioning",sale_id,"sale-refund-debit-"+str(sale_id)+"-"+str(attempt),actor_name),
         )
         commission = sale["amount"] * (sale["commission_bps"] or 0) // 10000
         if commission:
             conn.execute(
                 """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
                    VALUES (%s,%s,'adjustment',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
-                (sale["reseller_id"],-commission,"Reverse commission after failed provisioning",sale_id,"sale-refund-commission-"+str(sale_id),actor_name),
+                (sale["reseller_id"],-commission,"Reverse commission after failed provisioning",sale_id,"sale-refund-commission-"+str(sale_id)+"-"+str(attempt),actor_name),
             )
         conn.execute("UPDATE crm_sales SET wallet_charged=false WHERE id=%s", (sale_id,))
 
@@ -341,6 +343,7 @@ def _provision_sale(sale_id: int, actor_name: str):
             raise HTTPException(404, "Sale not found")
         if sale["status"] in ("active", "provisioning"):
             return _sale_view(conn, sale_id)
+        attempt = sale["provision_attempts"] + 1
         if sale["paid"] < sale["amount"]:
             conn.execute("UPDATE crm_sales SET status='pending_payment' WHERE id=%s", (sale_id,))
             return _sale_view(conn, sale_id)
@@ -349,6 +352,7 @@ def _provision_sale(sale_id: int, actor_name: str):
         if sale["reseller_id"] and not sale["wallet_charged"]:
             if not sale["reseller_active"]:
                 raise HTTPException(409, "Reseller account is inactive")
+            conn.execute("SELECT id FROM crm_resellers WHERE id=%s FOR UPDATE", (sale["reseller_id"],))
             balance = conn.execute(
                 "SELECT COALESCE(sum(delta),0) AS balance FROM crm_reseller_ledger WHERE reseller_id=%s",
                 (sale["reseller_id"],),
@@ -358,16 +362,16 @@ def _provision_sale(sale_id: int, actor_name: str):
             conn.execute(
                 """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
                    VALUES (%s,%s,'sale_debit',%s,%s,%s,%s)""",
-                (sale["reseller_id"],-sale["amount"],"Sale "+str(sale_id),sale_id,"sale-debit-"+str(sale_id),actor_name),
+                (sale["reseller_id"],-sale["amount"],"Sale "+str(sale_id),sale_id,"sale-debit-"+str(sale_id)+"-"+str(attempt),actor_name),
             )
             commission = sale["amount"] * sale["commission_bps"] // 10000
             if commission:
                 conn.execute(
                     """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
                        VALUES (%s,%s,'commission',%s,%s,%s,%s)""",
-                    (sale["reseller_id"],commission,"Commission for sale "+str(sale_id),sale_id,"sale-commission-"+str(sale_id),actor_name),
+                    (sale["reseller_id"],commission,"Commission for sale "+str(sale_id),sale_id,"sale-commission-"+str(sale_id)+"-"+str(attempt),actor_name),
                 )
-        conn.execute("UPDATE crm_sales SET status='provisioning',wallet_charged=CASE WHEN reseller_id IS NULL THEN wallet_charged ELSE true END,last_error='' WHERE id=%s", (sale_id,))
+        conn.execute("UPDATE crm_sales SET status='provisioning',provision_attempts=%s,wallet_charged=CASE WHEN reseller_id IS NULL THEN wallet_charged ELSE true END,last_error='' WHERE id=%s", (attempt,sale_id))
     try:
         router = get_inventory_row(sale["router_id"])
         with router_client(router) as client:
@@ -399,7 +403,7 @@ def _provision_sale(sale_id: int, actor_name: str):
             audit(conn, actor_name, "sale_provisioned", "sale", sale_id)
             return _sale_view(conn, sale_id)
     except HTTPException as exc:
-        _refund_reseller_wallet(sale_id, actor_name)
+        _refund_reseller_wallet(sale_id, actor_name, attempt)
         with db() as conn:
             conn.execute("UPDATE crm_sales SET status='provisioning_failed',last_error=%s WHERE id=%s", (str(exc.detail)[:500],sale_id))
             return _sale_view(conn, sale_id)
@@ -423,7 +427,7 @@ def create_sale(body: SaleCreate, actor=Depends(require_roles("admin","manager",
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s)::bigint)", (body.idempotency_key,))
         old = conn.execute("SELECT * FROM crm_sales WHERE idempotency_key=%s", (body.idempotency_key,)).fetchone()
         if old:
-            if (old["customer_id"],old["plan_id"],old["router_username"],old["reseller_id"],old["paid"]) != (body.customer_id,body.plan_id,body.router_username,reseller_id,body.paid):
+            if (old["customer_id"],old["plan_id"],old["router_username"],old["reseller_id"],old["initial_paid"]) != (body.customer_id,body.plan_id,body.router_username,reseller_id,body.paid):
                 raise HTTPException(409, "Idempotency key conflict")
             return _sale_view(conn, old["id"])
         customer = conn.execute("SELECT id FROM crm_customers WHERE id=%s", (body.customer_id,)).fetchone()
@@ -437,9 +441,9 @@ def create_sale(body: SaleCreate, actor=Depends(require_roles("admin","manager",
         if reseller_id and not conn.execute("SELECT id FROM crm_resellers WHERE id=%s AND is_active=true", (reseller_id,)).fetchone():
             raise HTTPException(404, "Active reseller not found")
         sale = conn.execute(
-            """INSERT INTO crm_sales(customer_id,plan_id,amount,paid,idempotency_key,status,reseller_id,router_id,router_username)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-            (body.customer_id,body.plan_id,plan["price"],body.paid,body.idempotency_key,
+            """INSERT INTO crm_sales(customer_id,plan_id,amount,paid,initial_paid,idempotency_key,status,reseller_id,router_id,router_username)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (body.customer_id,body.plan_id,plan["price"],body.paid,body.paid,body.idempotency_key,
              "pending_payment" if body.paid < plan["price"] else "pending_provisioning",
              reseller_id,plan["router_id"],body.router_username),
         ).fetchone()
