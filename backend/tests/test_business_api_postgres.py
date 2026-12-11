@@ -40,6 +40,7 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     class FakeRouter:
         def __enter__(self): return self
         def __exit__(self, *args): pass
+        def settings(self): return {"enabled":"yes","use-profiles":"yes"}
         def users(self): return [{"name":"subscriber01"}]
         def profiles(self): return [{"name":"basic-30d"}]
         def assign_profile(self, username, profile):
