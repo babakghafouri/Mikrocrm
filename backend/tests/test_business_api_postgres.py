@@ -140,6 +140,7 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert summary.json()["sales"]["sale_count"] == 3
     assert summary.json()["sales"]["received"] == 300000
     assert summary.json()["sales"]["receivable"] == 0
+    assert summary.json()["reseller_wallet_balances"][0]["currency"] == "IRR"
     assert client.get("/api/crm/business/accounting/ledger",headers=headers).status_code == 200
     ranged = client.get("/api/crm/business/accounting/summary?start_date=2000-01-01&end_date=2099-12-31",headers=headers)
     assert ranged.status_code == 200
