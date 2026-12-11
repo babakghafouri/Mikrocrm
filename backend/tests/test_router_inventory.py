@@ -83,6 +83,7 @@ def test_user_manager_crud_routes(configured, monkeypatch):
         def __exit__(self, *args): pass
         def settings(self): return {"enabled":"yes","use-profiles":"yes"}
         def users(self): return [{".id": "*1", "name": "demo", "disabled": False, "password": "never-return"}]
+        def monitor_user(self, username): return [{"name":username,"total-download":"1024","total-upload":"512","active-sessions":"1","actual-profile":"monthly"}]
         def create_user(self, payload):
             calls.append(("create", payload))
         def update_user(self, user_id, payload):
@@ -176,6 +177,8 @@ def test_routeros_user_manager_methods_use_rest_verbs():
             return httpx.Response(200,json={".id":"*1"})
         if request.method == "DELETE":
             return httpx.Response(204)
+        if request.url.path.endswith("/user-manager/user/monitor"):
+            return httpx.Response(200,json=[{"name":"demo","total-download":"1024","total-upload":"512"}])
         return httpx.Response(200,json={".id":"*1"})
     with RouterOS("https://lab.invalid","reader","secret",transport=httpx.MockTransport(handler)) as client:
         assert client.settings()["enabled"] == "yes"
@@ -186,6 +189,7 @@ def test_routeros_user_manager_methods_use_rest_verbs():
         client.create_profile_limitation({"profile":"monthly","limitation":"monthly-cap"})
         client.assign_profile("demo","monthly")
         client.activate_user_profile("*1")
+        client.monitor_user("demo")
         client.delete_user_profile("*1")
         assert client.sessions() == []
     assert ("GET","/rest/user-manager") in requests
@@ -196,4 +200,5 @@ def test_routeros_user_manager_methods_use_rest_verbs():
     assert ("PUT","/rest/user-manager/profile-limitation") in requests
     assert ("PUT","/rest/user-manager/user-profile") in requests
     assert ("POST","/rest/user-manager/user-profile/activate-user-profile") in requests
+    assert ("POST","/rest/user-manager/user/monitor") in requests
     assert ("DELETE","/rest/user-manager/user-profile/*1") in requests
