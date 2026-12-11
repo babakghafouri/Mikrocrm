@@ -198,10 +198,10 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert password_change.status_code == 200
     assert client.get("/api/auth/me",headers=headers).status_code == 401
     with biz.db() as conn:
-        rotated_user = conn.execute("SELECT password_hash,token_version,is_active FROM crm_users WHERE username='integration-admin'").fetchone()
+        rotated_user = conn.execute("SELECT password_hash,token_version,is_active FROM crm_users WHERE username='business-admin'").fetchone()
     assert verify_password("integration-password-rotated",rotated_user["password_hash"])
     assert rotated_user["token_version"] == 1
     assert rotated_user["is_active"] is True
     rotated_login = client.post("/api/auth/login",json={
-        "username":"integration-admin","password":"integration-password-rotated"})
+        "username":"business-admin","password":"integration-password-rotated"})
     assert rotated_login.status_code == 200
