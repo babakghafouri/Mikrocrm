@@ -408,7 +408,7 @@ def _provision_sale(sale_id: int, actor_name: str):
             conn.execute("UPDATE crm_sales SET status='provisioning_failed',last_error=%s WHERE id=%s", (str(exc.detail)[:500],sale_id))
             return _sale_view(conn, sale_id)
     except Exception:
-        _refund_reseller_wallet(sale_id, actor_name)
+        _refund_reseller_wallet(sale_id, actor_name, attempt)
         with db() as conn:
             conn.execute("UPDATE crm_sales SET status='provisioning_failed',last_error='Router provisioning failed' WHERE id=%s", (sale_id,))
             return _sale_view(conn, sale_id)
