@@ -38,6 +38,9 @@ def crm(monkeypatch):
 
 def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     client, headers = crm
+    failed_login = client.post("/api/auth/login",json={
+        "username":"business-admin","password":"incorrect-password"})
+    assert failed_login.status_code == 401
     class FakeRouter:
         created_users = []
         def __enter__(self): return self
@@ -275,3 +278,13 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     rotated_login = client.post("/api/auth/login",json={
         "username":"business-admin","password":"integration-password-rotated"})
     assert rotated_login.status_code == 200
+    rotated_headers = {"Authorization":"Bearer "+rotated_login.json()["access_token"]}
+    audit_response = client.get("/api/crm/business/audit?limit=500",headers=rotated_headers)
+    assert audit_response.status_code == 200, audit_response.text
+    events = audit_response.json()
+    assert any(e["category"] == "security" and e["action"] == "login_failed" and not e["success"] for e in events)
+    assert any(e["category"] == "security" and e["action"] == "password_changed" and e["success"] for e in events)
+    assert any(e["category"] == "security" and e["action"] == "user_created" for e in events)
+    assert any(e["category"] == "business" and e["action"] == "sale_create" for e in events)
+    assert client.get("/api/crm/business/audit",headers=reseller_headers).status_code == 403
+    assert "integration-password-rotated" not in repr(events)
