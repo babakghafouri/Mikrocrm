@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
-ROLES = {"admin", "manager", "sales", "support"}
+ROLES = {"admin", "manager", "sales", "support", "reseller"}
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 
 def _b64(data: bytes) -> str:
@@ -78,7 +78,7 @@ class Login(BaseModel):
 class NewUser(BaseModel):
     username: str = Field(min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.@-]+$")
     password: str = Field(min_length=14, max_length=256)
-    role: str = Field(pattern=r"^(admin|manager|sales|support)$")
+    role: str = Field(pattern=r"^(admin|manager|sales|support|reseller)$")
 
 class ActiveChange(BaseModel):
     is_active: bool
