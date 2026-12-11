@@ -203,6 +203,170 @@ def delete_user(router_id: str, user_id: str, actor=Depends(admin)):
     except (httpx.HTTPError, ValueError) as exc:
         user_manager_error(exc)
 
+
+class ProfileCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_. -]+$")
+    name_for_users: str = Field(default="", max_length=128)
+    comment: str = Field(default="", max_length=255)
+    starts_when: str = Field(default="assigned", pattern=r"^(assigned|first-auth)$")
+    validity: str = Field(default="unlimited", pattern=r"^(unlimited|[0-9]+[smhdw])$")
+    override_shared_users: str = Field(default="off", pattern=r"^(off|unlimited|[1-9][0-9]{0,3})$")
+
+class ProfileUpdate(BaseModel):
+    name_for_users: str | None = Field(default=None, max_length=128)
+    comment: str | None = Field(default=None, max_length=255)
+    starts_when: str | None = Field(default=None, pattern=r"^(assigned|first-auth)$")
+    validity: str | None = Field(default=None, pattern=r"^(unlimited|[0-9]+[smhdw])$")
+    override_shared_users: str | None = Field(default=None, pattern=r"^(off|unlimited|[1-9][0-9]{0,3})$")
+
+class LimitationCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_. -]+$")
+    comment: str = Field(default="", max_length=255)
+    download_limit: int = Field(default=0, ge=0, le=10**15)
+    upload_limit: int = Field(default=0, ge=0, le=10**15)
+    transfer_limit: int = Field(default=0, ge=0, le=10**15)
+    uptime_limit: str = Field(default="00:00:00", pattern=r"^(?:[0-9]+[smhdw]|[0-9]{1,3}:[0-5][0-9]:[0-5][0-9])$")
+    rate_limit_rx: str = Field(default="", max_length=32, pattern=r"^[0-9kKmMgG/]*$")
+    rate_limit_tx: str = Field(default="", max_length=32, pattern=r"^[0-9kKmMgG/]*$")
+    reset_counters_interval: str = Field(default="disabled", pattern=r"^(hourly|daily|weekly|monthly|disabled)$")
+
+class LimitationUpdate(BaseModel):
+    comment: str | None = Field(default=None, max_length=255)
+    download_limit: int | None = Field(default=None, ge=0, le=10**15)
+    upload_limit: int | None = Field(default=None, ge=0, le=10**15)
+    transfer_limit: int | None = Field(default=None, ge=0, le=10**15)
+    uptime_limit: str | None = Field(default=None, pattern=r"^(?:[0-9]+[smhdw]|[0-9]{1,3}:[0-5][0-9]:[0-5][0-9])$")
+    rate_limit_rx: str | None = Field(default=None, max_length=32, pattern=r"^[0-9kKmMgG/]*$")
+    rate_limit_tx: str | None = Field(default=None, max_length=32, pattern=r"^[0-9kKmMgG/]*$")
+    reset_counters_interval: str | None = Field(default=None, pattern=r"^(hourly|daily|weekly|monthly|disabled)$")
+
+class ProfileLimitationInput(BaseModel):
+    profile: str = Field(min_length=1, max_length=128)
+    limitation: str = Field(min_length=1, max_length=128)
+    from_time: str = Field(default="00:00:00", pattern=r"^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$")
+    till_time: str = Field(default="23:59:59", pattern=r"^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$")
+    weekdays: str = Field(default="Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday", max_length=128)
+    comment: str = Field(default="", max_length=255)
+
+class ProfileAssign(BaseModel):
+    profile: str = Field(min_length=1, max_length=128)
+
+def _item_id(value):
+    if not value or len(value) > 64 or not all(c.isalnum() or c in "*_.-" for c in value):
+        raise HTTPException(422, "Invalid RouterOS record ID")
+    return value
+
+def _call(router_id, operation):
+    row = get_inventory_row(router_id)
+    try:
+        with router_client(row) as client:
+            return operation(client)
+    except (httpx.HTTPError, ValueError) as exc:
+        user_manager_error(exc)
+
+def _payload(model):
+    return {key.replace("_", "-"): value for key, value in model.model_dump(exclude_none=True).items()}
+
+@api.get("/{router_id}/profiles")
+def list_profiles(router_id: str):
+    return _call(router_id, lambda c: projected(c.profiles(), (".id","name","name-for-users","comment","starts-when","validity","override-shared-users")))
+
+@api.post("/{router_id}/profiles", status_code=201)
+def create_profile(router_id: str, body: ProfileCreate, actor=Depends(admin)):
+    result = _call(router_id, lambda c: c.create_profile(_payload(body)))
+    with db() as conn:
+        audit(conn, router_id, actor["username"], "profile_create")
+    return {"created": True, "profile": result if isinstance(result, dict) else {"name": body.name}}
+
+@api.patch("/{router_id}/profiles/{profile_id}")
+def update_profile(router_id: str, profile_id: str, body: ProfileUpdate, actor=Depends(admin)):
+    _item_id(profile_id)
+    payload = _payload(body)
+    if not payload:
+        raise HTTPException(422, "No profile changes supplied")
+    result = _call(router_id, lambda c: c.update_profile(profile_id, payload))
+    with db() as conn:
+        audit(conn, router_id, actor["username"], "profile_update")
+    return {"updated": True, "profile": result if isinstance(result, dict) else {}}
+
+@api.delete("/{router_id}/profiles/{profile_id}")
+def delete_profile(router_id: str, profile_id: str, actor=Depends(admin)):
+    _item_id(profile_id)
+    _call(router_id, lambda c: c.delete_profile(profile_id))
+    with db() as conn:
+        audit(conn, router_id, actor["username"], "profile_delete")
+    return {"deleted": True}
+
+@api.get("/{router_id}/limitations")
+def list_limitations(router_id: str):
+    return _call(router_id, lambda c: projected(c.limitations(), (".id","name","comment","download-limit","upload-limit","transfer-limit","uptime-limit","rate-limit-rx","rate-limit-tx","reset-counters-interval")))
+
+@api.post("/{router_id}/limitations", status_code=201)
+def create_limitation(router_id: str, body: LimitationCreate, actor=Depends(admin)):
+    result = _call(router_id, lambda c: c.create_limitation(_payload(body)))
+    with db() as conn:
+        audit(conn, router_id, actor["username"], "limitation_create")
+    return {"created": True, "limitation": result if isinstance(result, dict) else {"name": body.name}}
+
+@api.patch("/{router_id}/limitations/{limitation_id}")
+def update_limitation(router_id: str, limitation_id: str, body: LimitationUpdate, actor=Depends(admin)):
+    _item_id(limitation_id)
+    payload = _payload(body)
+    if not payload:
+        raise HTTPException(422, "No limitation changes supplied")
+    result = _call(router_id, lambda c: c.update_limitation(limitation_id, payload))
+    with db() as conn:
+        audit(conn, router_id, actor["username"], "limitation_update")
+    return {"updated": True, "limitation": result if isinstance(result, dict) else {}}
+
+@api.delete("/{router_id}/limitations/{limitation_id}")
+def delete_limitation(router_id: str, limitation_id: str, actor=Depends(admin)):
+    _item_id(limitation_id)
+    _call(router_id, lambda c: c.delete_limitation(limitation_id))
+    with db() as conn:
+        audit(conn, router_id, actor["username"], "limitation_delete")
+    return {"deleted": True}
+
+@api.get("/{router_id}/profile-limitations")
+def list_profile_limitations(router_id: str):
+    return _call(router_id, lambda c: projected(c.profile_limitations(), (".id","profile","limitation","from-time","till-time","weekdays","comment")))
+
+@api.post("/{router_id}/profile-limitations", status_code=201)
+def create_profile_limitation(router_id: str, body: ProfileLimitationInput, actor=Depends(admin)):
+    result = _call(router_id, lambda c: c.create_profile_limitation(_payload(body)))
+    with db() as conn:
+        audit(conn, router_id, actor["username"], "profile_limitation_create")
+    return {"created": True, "link": result if isinstance(result, dict) else {}}
+
+@api.delete("/{router_id}/profile-limitations/{link_id}")
+def delete_profile_limitation(router_id: str, link_id: str, actor=Depends(admin)):
+    _item_id(link_id)
+    _call(router_id, lambda c: c.delete_profile_limitation(link_id))
+    with db() as conn:
+        audit(conn, router_id, actor["username"], "profile_limitation_delete")
+    return {"deleted": True}
+
+@api.get("/{router_id}/user-profiles")
+def list_user_profiles(router_id: str, username: str | None = None):
+    return _call(router_id, lambda c: projected(c.user_profiles(username), (".id","user","profile","end-time","state")))
+
+@api.post("/{router_id}/users/{username}/profiles", status_code=201)
+def assign_profile(router_id: str, username: str, body: ProfileAssign, actor=Depends(admin)):
+    if not username or len(username) > 128:
+        raise HTTPException(422, "Invalid username")
+    result = _call(router_id, lambda c: c.assign_profile(username, body.profile))
+    with db() as conn:
+        audit(conn, router_id, actor["username"], "profile_assign")
+    return {"assigned": True, "assignment": result if isinstance(result, dict) else {"user": username, "profile": body.profile}}
+
+@api.delete("/{router_id}/user-profiles/{assignment_id}")
+def remove_profile_assignment(router_id: str, assignment_id: str, actor=Depends(admin)):
+    _item_id(assignment_id)
+    _call(router_id, lambda c: c.delete_user_profile(assignment_id))
+    with db() as conn:
+        audit(conn, router_id, actor["username"], "profile_unassign")
+    return {"deleted": True}
+
 class PreflightInput(BaseModel):
     host: str = Field(min_length=1, max_length=45)
     port: int = Field(default=443, ge=1, le=65535)
