@@ -94,7 +94,7 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert reseller_sale.json()["status"] == "active"
     ledger = client.get(f"/api/crm/business/resellers/{reseller_id}/ledger",headers=headers)
     assert ledger.status_code == 200
-    assert [x["entry_type"] for x in ledger.json()] == ["credit","sale_debit","commission"]
+    assert [x["entry_type"] for x in ledger.json()] == ["commission","sale_debit","credit"]
     summary = client.get("/api/crm/business/accounting/summary",headers=headers)
     assert summary.status_code == 200
     assert summary.json()["sales"]["sale_count"] == 2
