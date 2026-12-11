@@ -55,7 +55,11 @@ class RouterOS:
     def sessions(self):
         return self._get("user-manager/session", {".proplist": ".id,user,started,ended,active,download,upload,uptime,calling-station-id,nas-ip-address,status"})
     def monitor_user(self, username):
-        response = self.client.post("user-manager/user/monitor", json={"numbers": str(username), "once": ""})
+        users = self.users()
+        match = next((user for user in users if isinstance(user,dict) and user.get("name")==username),None)
+        if not match:
+            raise ValueError("User Manager username not found")
+        response = self.client.post("user-manager/user/monitor", json={"numbers": str(match.get(".id") or username), "once": ""})
         response.raise_for_status()
         return response.json() if response.content else []
     def user_profiles(self, username=None):
