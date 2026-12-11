@@ -174,7 +174,7 @@ def set_user_active(user_id: int, body: ActiveChange, admin=Depends(require_admi
     if user_id == admin["id"] and not body.is_active:
         raise HTTPException(409, "You cannot deactivate your own account")
     with _db() as conn:
-        user = conn.execute("UPDATE crm_users SET is_active=%s WHERE id=%s RETURNING id,username,role,is_active", (body.is_active,user_id)).fetchone()
+        user = conn.execute("UPDATE crm_users SET is_active=%s,token_version=token_version+1 WHERE id=%s RETURNING id,username,role,is_active", (body.is_active,user_id)).fetchone()
     if not user:
         raise HTTPException(404, "User not found")
     return user
@@ -184,7 +184,7 @@ def set_user_role(user_id: int, body: RoleChange, admin=Depends(require_admin)):
     if user_id == admin["id"] and body.role != "admin":
         raise HTTPException(409, "You cannot remove your own administrator role")
     with _db() as conn:
-        user = conn.execute("UPDATE crm_users SET role=%s WHERE id=%s RETURNING id,username,role,is_active", (body.role,user_id)).fetchone()
+        user = conn.execute("UPDATE crm_users SET role=%s,token_version=token_version+1 WHERE id=%s RETURNING id,username,role,is_active", (body.role,user_id)).fetchone()
     if not user:
         raise HTTPException(404, "User not found")
     return user
