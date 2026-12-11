@@ -112,6 +112,14 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert client.get("/api/crm/router-inventory",headers=reseller_headers).status_code == 403
     assert client.get("/api/crm/business/resellers/me",headers=reseller_headers).status_code == 200
     assert client.get("/api/crm/business/resellers",headers=reseller_headers).status_code == 403
+    euro_plan = client.post("/api/crm/business/plans",headers=headers,json={
+        "router_id":"router1","name":"Euro Plan","profile":"basic-30d",
+        "price":10,"duration_days":30,"currency":"EUR"})
+    assert euro_plan.status_code == 201
+    currency_mismatch = client.post("/api/crm/business/sales",headers=reseller_headers,json={
+        "customer_id":reseller_customer_id,"plan_id":euro_plan.json()["id"],
+        "router_username":"subscriber01","paid":10,"idempotency_key":"reseller-currency-check-01"})
+    assert currency_mismatch.status_code == 409
     forbidden_sale = client.post("/api/crm/business/sales",headers=reseller_headers,json={
         "customer_id":customer_id,"plan_id":plan_id,"router_username":"subscriber01",
         "paid":100000,"idempotency_key":"reseller-forbidden-sale-001"})
