@@ -125,6 +125,10 @@ class PaymentCreate(BaseModel):
     reference: str = Field(default="", max_length=120)
     idempotency_key: str = Field(min_length=16, max_length=100)
 
+class RenewalCreate(BaseModel):
+    paid: int = Field(default=0, ge=0, le=10**14)
+    idempotency_key: str = Field(min_length=16, max_length=100)
+
 def _plan_profile_exists(router_id, profile_name):
     row = get_inventory_row(router_id)
     with router_client(row) as client:
@@ -299,6 +303,30 @@ def reseller_ledger(reseller_id: int, actor=Depends(require_roles("admin","manag
             (reseller_id,),
         ).fetchall()
 
+def _refund_reseller_wallet(sale_id: int, actor_name: str):
+    with db() as conn:
+        sale = conn.execute(
+            """SELECT s.reseller_id,s.amount,s.wallet_charged,r.commission_bps
+               FROM crm_sales s LEFT JOIN crm_resellers r ON r.id=s.reseller_id
+               WHERE s.id=%s""",
+            (sale_id,),
+        ).fetchone()
+        if not sale or not sale["reseller_id"] or not sale["wallet_charged"]:
+            return
+        conn.execute(
+            """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
+               VALUES (%s,%s,'adjustment',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
+            (sale["reseller_id"],sale["amount"],"Refund after failed provisioning",sale_id,"sale-refund-debit-"+str(sale_id),actor_name),
+        )
+        commission = sale["amount"] * (sale["commission_bps"] or 0) // 10000
+        if commission:
+            conn.execute(
+                """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
+                   VALUES (%s,%s,'adjustment',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
+                (sale["reseller_id"],-commission,"Reverse commission after failed provisioning",sale_id,"sale-refund-commission-"+str(sale_id),actor_name),
+            )
+        conn.execute("UPDATE crm_sales SET wallet_charged=false WHERE id=%s", (sale_id,))
+
 def _provision_sale(sale_id: int, actor_name: str):
     with db() as conn:
         sale = conn.execute(
@@ -311,7 +339,7 @@ def _provision_sale(sale_id: int, actor_name: str):
         ).fetchone()
         if not sale:
             raise HTTPException(404, "Sale not found")
-        if sale["status"] == "active":
+        if sale["status"] in ("active", "provisioning"):
             return _sale_view(conn, sale_id)
         if sale["paid"] < sale["amount"]:
             conn.execute("UPDATE crm_sales SET status='pending_payment' WHERE id=%s", (sale_id,))
@@ -371,14 +399,14 @@ def _provision_sale(sale_id: int, actor_name: str):
             audit(conn, actor_name, "sale_provisioned", "sale", sale_id)
             return _sale_view(conn, sale_id)
     except HTTPException as exc:
+        _refund_reseller_wallet(sale_id, actor_name)
         with db() as conn:
             conn.execute("UPDATE crm_sales SET status='provisioning_failed',last_error=%s WHERE id=%s", (str(exc.detail)[:500],sale_id))
-        with db() as conn:
             return _sale_view(conn, sale_id)
     except Exception:
+        _refund_reseller_wallet(sale_id, actor_name)
         with db() as conn:
             conn.execute("UPDATE crm_sales SET status='provisioning_failed',last_error='Router provisioning failed' WHERE id=%s", (sale_id,))
-        with db() as conn:
             return _sale_view(conn, sale_id)
 
 @api.post("/sales", status_code=201, dependencies=[Depends(require_roles("admin","manager","sales","reseller"))])
@@ -395,7 +423,7 @@ def create_sale(body: SaleCreate, actor=Depends(require_roles("admin","manager",
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s)::bigint)", (body.idempotency_key,))
         old = conn.execute("SELECT * FROM crm_sales WHERE idempotency_key=%s", (body.idempotency_key,)).fetchone()
         if old:
-            if (old["customer_id"],old["plan_id"],old["router_username"],old["reseller_id"]) != (body.customer_id,body.plan_id,body.router_username,reseller_id):
+            if (old["customer_id"],old["plan_id"],old["router_username"],old["reseller_id"],old["paid"]) != (body.customer_id,body.plan_id,body.router_username,reseller_id,body.paid):
                 raise HTTPException(409, "Idempotency key conflict")
             return _sale_view(conn, old["id"])
         customer = conn.execute("SELECT id FROM crm_customers WHERE id=%s", (body.customer_id,)).fetchone()
@@ -448,12 +476,14 @@ def list_sales(actor=Depends(require_roles("admin","manager","sales","reseller")
                ORDER BY s.id DESC LIMIT 500"""
         ).fetchall()
 
-@api.post("/sales/{sale_id}/payments", status_code=201, dependencies=[Depends(require_roles("admin","manager","sales"))])
-def add_payment(sale_id: int, body: PaymentCreate, actor=Depends(require_roles("admin","manager","sales"))):
+@api.post("/sales/{sale_id}/payments", status_code=201, dependencies=[Depends(require_roles("admin","manager","sales","reseller"))])
+def add_payment(sale_id: int, body: PaymentCreate, actor=Depends(require_roles("admin","manager","sales","reseller"))):
     with db() as conn:
         sale = conn.execute("SELECT * FROM crm_sales WHERE id=%s FOR UPDATE", (sale_id,)).fetchone()
         if not sale:
             raise HTTPException(404, "Sale not found")
+        if actor["role"] == "reseller" and sale["reseller_id"] != _reseller_for_actor(actor)["id"]:
+            raise HTTPException(403, "Cannot record payment for another reseller's sale")
         old = conn.execute("SELECT * FROM crm_payments WHERE idempotency_key=%s", (body.idempotency_key,)).fetchone()
         if old:
             if old["sale_id"] != sale_id or old["amount"] != body.amount:
@@ -497,6 +527,40 @@ def list_subscriptions(actor=Depends(require_roles("admin","manager","sales","su
                JOIN crm_customers c ON c.id=s.customer_id JOIN crm_plans p ON p.id=s.plan_id
                ORDER BY sub.id DESC LIMIT 500"""
         ).fetchall()
+
+@api.post("/subscriptions/{subscription_id}/renew", status_code=201, dependencies=[Depends(require_roles("admin","manager","sales","reseller"))])
+def renew_subscription(subscription_id: int, body: RenewalCreate, actor=Depends(require_roles("admin","manager","sales","reseller"))):
+    with db() as conn:
+        row = conn.execute(
+            """SELECT s.customer_id,s.plan_id,s.router_username,s.reseller_id
+               FROM crm_subscriptions sub JOIN crm_sales s ON s.id=sub.sale_id
+               WHERE sub.id=%s""",
+            (subscription_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Subscription not found")
+    return create_sale(SaleCreate(customer_id=row["customer_id"],plan_id=row["plan_id"],
+        router_username=row["router_username"],paid=body.paid,reseller_id=row["reseller_id"],
+        idempotency_key=body.idempotency_key), actor)
+
+@api.post("/subscriptions/{subscription_id}/cancel", dependencies=[Depends(require_roles("admin","manager"))])
+def cancel_subscription(subscription_id: int, actor=Depends(require_roles("admin","manager"))):
+    with db() as conn:
+        sub = conn.execute("SELECT * FROM crm_subscriptions WHERE id=%s FOR UPDATE", (subscription_id,)).fetchone()
+    if not sub:
+        raise HTTPException(404, "Subscription not found")
+    if sub["assignment_id"]:
+        try:
+            router = get_inventory_row(sub["router_id"])
+            with router_client(router) as client:
+                client.delete_user_profile(sub["assignment_id"])
+        except Exception:
+            raise HTTPException(502, "Could not remove the User Manager profile assignment") from None
+    with db() as conn:
+        conn.execute("UPDATE crm_subscriptions SET state='cancelled',last_synced_at=now() WHERE id=%s", (subscription_id,))
+        conn.execute("UPDATE crm_sales SET status='cancelled' WHERE id=%s", (sub["sale_id"],))
+        audit(conn, actor["username"], "subscription_cancelled", "subscription", subscription_id)
+    return {"cancelled": True}
 
 @api.get("/payments", dependencies=[Depends(require_roles("admin","manager","sales"))])
 def list_payments():
