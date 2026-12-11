@@ -106,7 +106,7 @@ def encrypted(body, old=None):
 
 class UserCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.@-]+$")
-    password: SecretStr
+    password: SecretStr = Field(min_length=1, max_length=512)
     group: str = Field(default="default", min_length=1, max_length=128)
     shared_users: int = Field(default=1, ge=1, le=1000)
     comment: str = Field(default="", max_length=255)
@@ -116,6 +116,7 @@ class UserUpdate(BaseModel):
     disabled: bool | None = None
     shared_users: int | None = Field(default=None, ge=1, le=1000)
     comment: str | None = Field(default=None, max_length=255)
+    group: str | None = Field(default=None, min_length=1, max_length=128)
 
 def router_client(row):
     try:
@@ -209,7 +210,7 @@ class ProfileCreate(BaseModel):
     name_for_users: str = Field(default="", max_length=128)
     comment: str = Field(default="", max_length=255)
     starts_when: str = Field(default="assigned", pattern=r"^(assigned|first-auth)$")
-    validity: str = Field(default="unlimited", pattern=r"^(unlimited|[0-9]+[smhdw])$")
+    validity: str = Field(default="unlimited", pattern=r"^(unlimited|(?:[0-9]+[wdhms]){1,5})$")
     override_shared_users: str = Field(default="off", pattern=r"^(off|unlimited|[1-9][0-9]{0,3})$")
 
 class ProfileUpdate(BaseModel):
@@ -225,7 +226,7 @@ class LimitationCreate(BaseModel):
     download_limit: int = Field(default=0, ge=0, le=10**15)
     upload_limit: int = Field(default=0, ge=0, le=10**15)
     transfer_limit: int = Field(default=0, ge=0, le=10**15)
-    uptime_limit: str = Field(default="00:00:00", pattern=r"^(?:[0-9]+[smhdw]|[0-9]{1,3}:[0-5][0-9]:[0-5][0-9])$")
+    uptime_limit: str = Field(default="00:00:00", pattern=r"^(?:[0-9]+[wdhms]|[0-9]{1,3}:[0-5][0-9]:[0-5][0-9])$")
     rate_limit_rx: str = Field(default="", max_length=32, pattern=r"^[0-9kKmMgG/]*$")
     rate_limit_tx: str = Field(default="", max_length=32, pattern=r"^[0-9kKmMgG/]*$")
     reset_counters_interval: str = Field(default="disabled", pattern=r"^(hourly|daily|weekly|monthly|disabled)$")
@@ -243,7 +244,7 @@ class LimitationUpdate(BaseModel):
 class ProfileLimitationInput(BaseModel):
     profile: str = Field(min_length=1, max_length=128)
     limitation: str = Field(min_length=1, max_length=128)
-    from_time: str = Field(default="00:00:00", pattern=r"^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$")
+    from_time: str = Field(default="00:00:00", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")
     till_time: str = Field(default="23:59:59", pattern=r"^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$")
     weekdays: str = Field(default="Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday", max_length=128)
     comment: str = Field(default="", max_length=255)
