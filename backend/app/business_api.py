@@ -1,11 +1,12 @@
 """Business workflows: plans, manual sales, subscriptions, resellers and accounting."""
 from datetime import date
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, SecretStr
 
 from app.core import db, require_roles
 from app.auth import hash_password
-from app.router_inventory import UserCreate as RouterUserCreate, get_inventory_row, router_client
+from app.router_inventory import UserCreate as RouterUserCreate, get_inventory_row, router_client, user_manager_error
 
 api = APIRouter(prefix="/api/crm/business", tags=["business"])
 
