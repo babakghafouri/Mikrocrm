@@ -212,7 +212,7 @@ function App(){
  async function showResellerLedger(id:number){await run(async()=>{
    setSelectedLedger(await api<LedgerRow[]>('/api/crm/business/resellers/'+id+'/ledger',token));
  })}
- function logout(){setToken('');setRole('');setRows([]);setChecks({});setPage('dashboard');setSnapshot(null);setUserStats(null);setTested('');setTestedId('');clear();setPassword('');setNotice('');setError('')}
+ function logout(){setToken('');setRole('');setRows([]);setChecks({});setPage('dashboard');setSnapshot(null);setUserStats(null);setTested('');setTestedId('');clear();setPassword('');setPasswordChange({current_password:'',new_password:'',confirm_password:''});setNotice('');setError('')}
  async function login(e:React.FormEvent){e.preventDefault();await run(async()=>{
    const result=await api<{access_token:string}>('/api/auth/login','','POST',{username,password});
    setPassword('');setToken(result.access_token);const me=await api<{role:string}>('/api/auth/me',result.access_token);setRole(me.role);if(me.role!=='reseller')await refresh(result.access_token);else{setRows([]);setPage('sales');}
