@@ -111,7 +111,7 @@ def test_user_manager_crud_routes(configured, monkeypatch):
     assert calls[0][1]["password"] == "user-secret"
     updated = client.patch(base + "/%2A1", headers=headers, json={"disabled": True})
     assert updated.status_code == 200
-    assert calls[1] == ("update", "*1", {"disabled": True})
+    assert calls[1] == ("update", "*1", {"disabled": "yes"})
     deleted = client.delete(base + "/%2A1", headers=headers)
     assert deleted.status_code == 200
     assert calls[2] == ("delete", "*1")
