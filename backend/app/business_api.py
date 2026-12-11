@@ -22,9 +22,11 @@ CREATE TABLE IF NOT EXISTS crm_resellers (
  name text NOT NULL,
  phone text NOT NULL DEFAULT '',
  commission_bps integer NOT NULL DEFAULT 0 CHECK (commission_bps BETWEEN 0 AND 5000),
+ wallet_currency text NOT NULL DEFAULT 'IRR',
  is_active boolean NOT NULL DEFAULT true,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE crm_resellers ADD COLUMN IF NOT EXISTS wallet_currency text NOT NULL DEFAULT 'IRR';
 ALTER TABLE crm_customers ADD COLUMN IF NOT EXISTS reseller_id bigint REFERENCES crm_resellers(id);
 CREATE TABLE IF NOT EXISTS crm_reseller_ledger (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -108,6 +110,7 @@ class ResellerCreate(BaseModel):
     name: str = Field(min_length=1, max_length=150)
     phone: str = Field(default="", max_length=40)
     commission_bps: int = Field(default=0, ge=0, le=5000)
+    wallet_currency: str = Field(default="IRR", pattern=r"^[A-Z]{3}$")
 
 class CreditInput(BaseModel):
     amount: int = Field(gt=0, le=10**14)
@@ -152,7 +155,7 @@ def _plan_profile_exists(router_id, profile_name):
 def _reseller_for_actor(actor):
     with db() as conn:
         row = conn.execute(
-            "SELECT id,name,phone,commission_bps,is_active FROM crm_resellers WHERE user_id=%s",
+            "SELECT id,name,phone,commission_bps,wallet_currency,is_active FROM crm_resellers WHERE user_id=%s",
             (actor["id"],),
         ).fetchone()
     if not row or not row["is_active"]:
@@ -256,10 +259,10 @@ def create_reseller(body: ResellerCreate, actor=Depends(require_roles("admin","m
                 raise HTTPException(409, "Username already exists") from None
             raise
         reseller = conn.execute(
-            """INSERT INTO crm_resellers(user_id,name,phone,commission_bps)
-               VALUES (%s,%s,%s,%s)
-               RETURNING id,user_id,name,phone,commission_bps,is_active""",
-            (user["id"],body.name,body.phone,body.commission_bps),
+            """INSERT INTO crm_resellers(user_id,name,phone,commission_bps,wallet_currency)
+               VALUES (%s,%s,%s,%s,%s)
+               RETURNING id,user_id,name,phone,commission_bps,wallet_currency,is_active""",
+            (user["id"],body.name,body.phone,body.commission_bps,body.wallet_currency),
         ).fetchone()
         audit(conn, actor["username"], "reseller_create", "reseller", reseller["id"])
         return {**reseller, "username": user["username"], "balance": 0}
