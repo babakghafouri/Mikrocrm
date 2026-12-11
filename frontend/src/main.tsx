@@ -13,8 +13,8 @@ type Customer = {id:number;name:string;phone:string};
 type BusinessPlan = {id:number;router_id:string;name:string;profile:string;price:number;duration_days:number;currency:string;is_active:boolean};
 type SaleRow = {id:number;customer_id:number;plan_id:number;amount:number;paid:number;status:string;router_username:string;plan_name:string;currency:string};
 type Subscription = {id:number;sale_id:number;router_id:string;router_username:string;profile_name:string;assignment_id:string;state:string;router_end_time:string;customer_name:string;plan_name:string};
-type Reseller = {id:number;user_id:number;name:string;phone:string;commission_bps:number;is_active:boolean;username:string;balance:number};
-type LedgerRow = {id:number;kind:string;delta:number;detail:string;reference:string;actor:string;created_at:string;sale_id:number};
+type Reseller = {id:number;user_id?:number;name:string;phone:string;commission_bps:number;is_active:boolean;username?:string;balance:number};
+type LedgerRow = {id:number;kind?:string;entry_type?:string;delta:number;detail?:string;description?:string;reference?:string;actor?:string;created_by?:string;created_at:string;sale_id?:number};
 const blank:Form={label:'',host:'',port:443,service_role:'both',username:'',password:'',ca_pem:''};
 const base='/api/crm/router-inventory';
 
@@ -33,6 +33,7 @@ function App(){
  const [checks,setChecks]=useState<Record<string,boolean>>({});
  const [status,setStatus]=useState('در حال بررسی');
  const [token,setToken]=useState('');
+ const [role,setRole]=useState('');
  const [username,setUsername]=useState('');
  const [password,setPassword]=useState('');
  const [rows,setRows]=useState<Router[]>([]);
@@ -89,7 +90,12 @@ function App(){
          setCustomers(result[0]);setBusinessPlans(result[1]);setBusinessSales(result[2]);setSubscriptions(result[3]);
          if(!businessRouterId&&rows.length)setBusinessRouterId(rows[0].id);
        }
-       if(page==='resellers')setResellers(await api<Reseller[]>('/api/crm/business/resellers',token));
+       if(page==='resellers'){
+         if(role==='reseller'){
+           const mine=await api<Reseller>('/api/crm/business/resellers/me',token);
+           setResellers([{...mine,username:username,balance:Number(mine.balance)}]);
+         }else setResellers(await api<Reseller[]>('/api/crm/business/resellers',token));
+       }
        if(page==='accounting'){
          const result=await Promise.all([
            api<any>('/api/crm/business/accounting/summary',token),
@@ -100,7 +106,7 @@ function App(){
      }catch(e){setError(e instanceof Error?e.message:'خطا در دریافت اطلاعات صفحه')}
    };
    void load();
- },[token,page]);
+ },[token,page,role]);
  useEffect(()=>{
    if(!token||page!=='sales'||!businessRouterId)return;
    api<Profile[]>(base+'/'+businessRouterId+'/profiles',token)
@@ -191,10 +197,10 @@ function App(){
  async function showResellerLedger(id:number){await run(async()=>{
    setSelectedLedger(await api<LedgerRow[]>('/api/crm/business/resellers/'+id+'/ledger',token));
  })}
- function logout(){setToken('');setRows([]);setChecks({});setPage('dashboard');setSnapshot(null);setTested('');setTestedId('');clear();setPassword('');setNotice('');setError('')}
+ function logout(){setToken('');setRole('');setRows([]);setChecks({});setPage('dashboard');setSnapshot(null);setTested('');setTestedId('');clear();setPassword('');setNotice('');setError('')}
  async function login(e:React.FormEvent){e.preventDefault();await run(async()=>{
    const result=await api<{access_token:string}>('/api/auth/login','','POST',{username,password});
-   setPassword('');setToken(result.access_token);await refresh(result.access_token);
+   setPassword('');setToken(result.access_token);const me=await api<{role:string}>('/api/auth/me',result.access_token);setRole(me.role);await refresh(result.access_token);
  })}
  async function preflight(){await run(async()=>{
    const result=await api<{tls_verified:boolean;tls_version:string;fingerprint_sha256:string;expires_at:string}>(base+'/preflight',token,'POST',{host:form.host,port:form.port,ca_pem:form.ca_pem});
@@ -223,7 +229,7 @@ function App(){
    if(!window.confirm('حذف '+r.label+' فقط از فهرست CRM؟'))return;
    await run(async()=>{await api(base+'/'+r.id,token,'DELETE');if(edit===r.id)clear();setSnapshot(null);setTested('');await refresh();setNotice('از فهرست CRM حذف شد. تنظیمات روتر تغییر نکرد.')});
  }
- return <main dir="rtl"><aside><div className="brand"><span className="brand-mark">M</span><div><h2>MikroCRM</h2><small>NETWORK & SUBSCRIBER MANAGER</small></div></div>{token&&<><div className="side-caption">فضای کاری</div><nav aria-label="منوی اصلی"><button type="button" aria-current={page==='dashboard'?'page':undefined} onClick={()=>setPage('dashboard')}>▦ <span>داشبورد</span></button><button type="button" aria-current={page==='routers'?'page':undefined} onClick={()=>setPage('routers')}>◈ <span>روترها و اتصال</span></button><button type="button" aria-current={page==='customers'?'page':undefined} onClick={()=>setPage('customers')}>◎ <span>مشترکین</span></button><button type="button" aria-current={page==='profiles'?'page':undefined} onClick={()=>{setPage('profiles');if(!selectedRouterId&&rows.length)setSelectedRouterId(rows[0].id)}}>▤ <span>پروفایل‌ها</span></button><button type="button" aria-current={page==='sales'?'page':undefined} onClick={()=>{setPage('sales');if(!businessRouterId&&rows.length)setBusinessRouterId(rows[0].id)}}>↗ <span>فروش و تمدید</span></button><button type="button" aria-current={page==='resellers'?'page':undefined} onClick={()=>setPage('resellers')}>♙ <span>نمایندگان</span></button><div className="side-caption">مدیریت</div><button type="button" aria-current={page==='accounting'?'page':undefined} onClick={()=>setPage('accounting')}>▥ <span>حسابداری</span></button><button type="button" disabled>⚙ <span>تنظیمات</span><em>به‌زودی</em></button></nav><div className="side-bottom"><span className="online-dot"></span> سرویس CRM فعال<button onClick={logout} disabled={busy}>خروج از حساب</button></div></>}</aside><section className="workspace">
+ return <main dir="rtl"><aside><div className="brand"><span className="brand-mark">M</span><div><h2>MikroCRM</h2><small>NETWORK & SUBSCRIBER MANAGER</small></div></div>{token&&<><div className="side-caption">فضای کاری</div><nav aria-label="منوی اصلی"><button type="button" aria-current={page==='dashboard'?'page':undefined} onClick={()=>setPage('dashboard')}>▦ <span>داشبورد</span></button>{role!=='reseller'&&<button type="button" aria-current={page==='routers'?'page':undefined} onClick={()=>setPage('routers')}>◈ <span>روترها و اتصال</span></button>}<button type="button" aria-current={page==='customers'?'page':undefined} onClick={()=>setPage('customers')}>◎ <span>مشترکین</span></button>{role!=='reseller'&&<button type="button" aria-current={page==='profiles'?'page':undefined} onClick={()=>{setPage('profiles');if(!selectedRouterId&&rows.length)setSelectedRouterId(rows[0].id)}}>▤ <span>پروفایل‌ها</span></button>}<button type="button" aria-current={page==='sales'?'page':undefined} onClick={()=>{setPage('sales');if(!businessRouterId&&rows.length)setBusinessRouterId(rows[0].id)}}>↗ <span>فروش و تمدید</span></button><button type="button" aria-current={page==='resellers'?'page':undefined} onClick={()=>setPage('resellers')}>♙ <span>{role==='reseller'?'حساب نمایندگی':'نمایندگان'}</span></button><div className="side-caption">مدیریت</div>{role!=='reseller'&&<button type="button" aria-current={page==='accounting'?'page':undefined} onClick={()=>setPage('accounting')}>▥ <span>حسابداری</span></button>}<button type="button" disabled>⚙ <span>تنظیمات</span><em>به‌زودی</em></button></nav><div className="side-bottom"><span className="online-dot"></span> سرویس CRM فعال<button onClick={logout} disabled={busy}>خروج از حساب</button></div></>}</aside><section className="workspace">
  <header className="topbar"><div><span className="eyebrow">MIKROCRM / CONTROL CENTER</span><h1>{page==='dashboard'?'نمای کلی شبکه':page==='profiles'?'پروفایل‌ها و محدودیت‌ها':page==='customers'?'مدیریت مشترکین':page==='sales'?'فروش و تمدید':page==='resellers'?'مدیریت نمایندگان':page==='accounting'?'گزارش‌ها و حسابداری':'مدیریت روترها'}</h1></div><div className="topbar-meta"><span className="status-pill"><i></i> {status}</span><span className="avatar">{(username||'A').slice(0,1).toUpperCase()}</span></div></header>
  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  {!token?<article><h2>ورود مدیر</h2><form onSubmit={login}><label>نام کاربری <input required autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)}/></label><label>رمز عبور <input required type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>ورود</button></form></article>:page==='customers'?<>
@@ -233,7 +239,7 @@ function App(){
  <button disabled={busy}>ثبت مشترک</button></form></article>
  <article><h2>فهرست مشترکین ({customers.length})</h2>{customers.map(c=><div key={c.id}><b>{c.name}</b><p>{c.phone||'بدون شماره تماس'} · شناسه: {c.id}</p></div>)}</article>
  </>:page==='sales'?<>
- <article><h2>تعریف پلن فروش متصل به User Manager</h2>
+ {role!=='reseller'&&<article><h2>تعریف پلن فروش متصل به User Manager</h2>
  <label>روتر<select value={businessRouterId} onChange={e=>setBusinessRouterId(e.target.value)}><option value="">انتخاب روتر</option>{rows.filter(r=>r.service_role!=='nas').map(r=><option key={r.id} value={r.id}>{r.label} — {r.host}</option>)}</select></label>
  <form onSubmit={createBusinessPlan}>
  <label>نام پلن<input required value={planDraft.name} onChange={e=>setPlanDraft(v=>({...v,name:e.target.value}))}/></label>
@@ -243,7 +249,7 @@ function App(){
  <label>واحد پول<select value={planDraft.currency} onChange={e=>setPlanDraft(v=>({...v,currency:e.target.value}))}><option value="IRR">IRR</option><option value="IRT">IRT</option><option value="EUR">EUR</option><option value="USD">USD</option></select></label>
  <button disabled={busy||!businessRouterId}>ثبت پلن</button></form>
  <h3>کاتالوگ پلن‌ها</h3>{businessPlans.map(p=><div key={p.id}><b>{p.name}</b><p>{p.profile} · {p.duration_days} روز · {p.price.toLocaleString()} {p.currency} · {p.is_active?'فعال':'غیرفعال'}</p></div>)}
- </article>
+ </article>}
  <article><h2>ثبت فروش و فعال‌سازی اشتراک</h2><form onSubmit={createSale}>
  <label>مشترک<select required value={saleDraft.customer_id||''} onChange={e=>setSaleDraft(v=>({...v,customer_id:Number(e.target.value)}))}><option value="">انتخاب مشترک</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
  <label>پلن<select required value={saleDraft.plan_id||''} onChange={e=>setSaleDraft(v=>({...v,plan_id:Number(e.target.value)}))}><option value="">انتخاب پلن</option>{businessPlans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name} — {p.price.toLocaleString()} {p.currency}</option>)}</select></label>
@@ -263,20 +269,20 @@ function App(){
  <form onSubmit={renewSubscription}><label>اشتراک برای تمدید<select required value={renewalDraft.subscription_id||''} onChange={e=>setRenewalDraft(v=>({...v,subscription_id:Number(e.target.value)}))}><option value="">انتخاب اشتراک</option>{subscriptions.filter(x=>x.state!=='cancelled').map(x=><option key={x.id} value={x.id}>#{x.id} — {x.customer_name} — {x.plan_name}</option>)}</select></label><label>مبلغ پرداخت تمدید<input type="number" min="0" value={renewalDraft.paid} onChange={e=>setRenewalDraft(v=>({...v,paid:Number(e.target.value)}))}/></label><button disabled={busy||!renewalDraft.subscription_id}>ثبت تمدید</button></form>
  </article>
  </>:page==='resellers'?<>
- <article><h2>ایجاد حساب نماینده فروش</h2><form onSubmit={createReseller}>
+ {role!=='reseller'&&<article><h2>ایجاد حساب نماینده فروش</h2><form onSubmit={createReseller}>
  <label>نام نماینده<input required value={resellerDraft.name} onChange={e=>setResellerDraft(v=>({...v,name:e.target.value}))}/></label>
  <label>شماره تماس<input value={resellerDraft.phone} onChange={e=>setResellerDraft(v=>({...v,phone:e.target.value}))}/></label>
  <label>نام کاربری ورود<input required minLength={3} value={resellerDraft.username} onChange={e=>setResellerDraft(v=>({...v,username:e.target.value}))}/></label>
  <label>رمز عبور (حداقل ۱۴ نویسه)<input required minLength={14} type="password" value={resellerDraft.password} onChange={e=>setResellerDraft(v=>({...v,password:e.target.value}))}/></label>
  <label>کمیسیون (Basis Points)<input type="number" min="0" max="5000" value={resellerDraft.commission_bps} onChange={e=>setResellerDraft(v=>({...v,commission_bps:Number(e.target.value)}))}/></label>
- <button disabled={busy}>ساخت حساب نماینده</button></form></article>
- <article><h2>شارژ اعتبار نماینده</h2><form onSubmit={creditReseller}>
+ <button disabled={busy}>ساخت حساب نماینده</button></form></article>}
+ {role!=='reseller'&&<article><h2>شارژ اعتبار نماینده</h2><form onSubmit={creditReseller}>
  <label>نماینده<select required value={creditDraft.reseller_id||''} onChange={e=>setCreditDraft(v=>({...v,reseller_id:Number(e.target.value)}))}><option value="">انتخاب نماینده</option>{resellers.map(r=><option key={r.id} value={r.id}>{r.name} — مانده {Number(r.balance).toLocaleString()}</option>)}</select></label>
  <label>مبلغ شارژ<input type="number" min="1" required value={creditDraft.amount} onChange={e=>setCreditDraft(v=>({...v,amount:Number(e.target.value)}))}/></label>
  <label>شرح<input value={creditDraft.description} onChange={e=>setCreditDraft(v=>({...v,description:e.target.value}))}/></label>
- <button disabled={busy||!creditDraft.reseller_id}>ثبت شارژ</button></form></article>
- <article><h2>نمایندگان ({resellers.length})</h2>{resellers.map(r=><div key={r.id}><b>{r.name} — {r.username}</b><p>اعتبار: {Number(r.balance).toLocaleString()} · کمیسیون: {(r.commission_bps/100).toFixed(2)}٪ · {r.is_active?'فعال':'غیرفعال'}</p><button disabled={busy} onClick={()=>showResellerLedger(r.id)}>دفتر حساب</button></div>)}
- <h3>گردش حساب انتخاب‌شده</h3>{selectedLedger.map(l=><div key={l.id}><b>{l.entry_type}</b><p>{l.delta.toLocaleString()} · {l.description} · {l.created_at}</p></div>)}
+ <button disabled={busy||!creditDraft.reseller_id}>ثبت شارژ</button></form></article>}
+ <article><h2>{role==='reseller'?'حساب و دفتر اعتبار من':'نمایندگان ('+resellers.length+')'}</h2>{resellers.map(r=><div key={r.id}><b>{r.name} — {r.username}</b><p>اعتبار: {Number(r.balance).toLocaleString()} · کمیسیون: {(r.commission_bps/100).toFixed(2)}٪ · {r.is_active?'فعال':'غیرفعال'}</p><button disabled={busy} onClick={()=>showResellerLedger(r.id)}>دفتر حساب</button></div>)}
+ <h3>گردش حساب انتخاب‌شده</h3>{selectedLedger.map(l=><div key={l.id}><b>{l.entry_type||l.kind}</b><p>{l.delta.toLocaleString()} · {l.description||l.detail||''} · {l.created_at}</p></div>)}
  </article>
  </>:page==='accounting'?<>
  <article><h2>خلاصه مالی</h2>{accounting?<div className="metric-grid"><article className="metric-card"><span>تعداد فروش</span><strong>{accounting.sales.sale_count}</strong></article><article className="metric-card"><span>مبلغ فاکتورها</span><strong>{Number(accounting.sales.invoiced).toLocaleString()}</strong></article><article className="metric-card"><span>دریافتی</span><strong>{Number(accounting.sales.received).toLocaleString()}</strong></article><article className="metric-card"><span>مانده مطالبات</span><strong>{Number(accounting.sales.receivable).toLocaleString()}</strong></article></div>:<p>در حال دریافت اطلاعات حسابداری...</p>}</article>
