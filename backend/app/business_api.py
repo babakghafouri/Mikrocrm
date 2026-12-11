@@ -574,14 +574,14 @@ def list_subscriptions(actor=Depends(require_roles("admin","manager","sales","su
         if actor["role"] == "reseller":
             reseller = _reseller_for_actor(actor)
             return conn.execute(
-                """SELECT sub.*,s.customer_id,c.name AS customer_name,p.name AS plan_name
+                """SELECT sub.*,s.customer_id,c.name AS customer_name,COALESCE(s.plan_name,p.name) AS plan_name
                    FROM crm_subscriptions sub JOIN crm_sales s ON s.id=sub.sale_id
                    JOIN crm_customers c ON c.id=s.customer_id JOIN crm_plans p ON p.id=s.plan_id
                    WHERE s.reseller_id=%s ORDER BY sub.id DESC LIMIT 500""",
                 (reseller["id"],),
             ).fetchall()
         return conn.execute(
-            """SELECT sub.*,s.customer_id,c.name AS customer_name,p.name AS plan_name
+            """SELECT sub.*,s.customer_id,c.name AS customer_name,COALESCE(s.plan_name,p.name) AS plan_name
                FROM crm_subscriptions sub JOIN crm_sales s ON s.id=sub.sale_id
                JOIN crm_customers c ON c.id=s.customer_id JOIN crm_plans p ON p.id=s.plan_id
                ORDER BY sub.id DESC LIMIT 500"""
