@@ -197,6 +197,8 @@ def update_user(router_id: str, user_id: str, body: UserUpdate, actor=Depends(ad
         raise HTTPException(422, "No user changes supplied")
     if "shared_users" in payload:
         payload["shared-users"] = payload.pop("shared_users")
+    if "disabled" in payload:
+        payload["disabled"] = "yes" if payload["disabled"] else "no"
     row = get_inventory_row(router_id)
     try:
         with router_client(row) as client:
