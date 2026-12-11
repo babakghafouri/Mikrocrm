@@ -1,7 +1,7 @@
 """Business workflows: plans, manual sales, subscriptions, resellers and accounting."""
+from datetime import date
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, SecretStr
-import re
 
 from app.core import db, require_roles
 from app.auth import hash_password
@@ -635,14 +635,26 @@ def list_payments():
         ).fetchall()
 
 @api.get("/accounting/summary", dependencies=[Depends(require_roles("admin","manager"))])
-def accounting_summary():
+def accounting_summary(start_date: date | None = None, end_date: date | None = None):
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(422, "Start date must not be after end date")
     with db() as conn:
         sales = conn.execute(
             """SELECT count(*) AS sale_count,COALESCE(sum(amount),0) AS invoiced,
                       COALESCE(sum(paid),0) AS received,COALESCE(sum(amount-paid),0) AS receivable
-               FROM crm_sales"""
+               FROM crm_sales
+               WHERE status <> 'cancelled'
+                 AND (%s IS NULL OR created_at::date >= %s)
+                 AND (%s IS NULL OR created_at::date <= %s)""",
+            (start_date,start_date,end_date,end_date),
         ).fetchone()
-        payments = conn.execute("SELECT count(*) AS payment_count,COALESCE(sum(amount),0) AS total FROM crm_payments").fetchone()
+        payments = conn.execute(
+            """SELECT count(*) AS payment_count,COALESCE(sum(amount),0) AS total
+               FROM crm_payments
+               WHERE (%s IS NULL OR created_at::date >= %s)
+                 AND (%s IS NULL OR created_at::date <= %s)""",
+            (start_date,start_date,end_date,end_date),
+        ).fetchone()
         resellers = conn.execute(
             """SELECT count(*) AS reseller_count,
                       COALESCE(sum(balance),0) AS total_wallet_balance
@@ -650,18 +662,68 @@ def accounting_summary():
                      FROM crm_resellers r LEFT JOIN crm_reseller_ledger l ON l.reseller_id=r.id
                      GROUP BY r.id) x"""
         ).fetchone()
-        return {"sales":sales,"payments":payments,"resellers":resellers}
+        commissions = conn.execute(
+            """SELECT COALESCE(sum(delta),0) AS total
+               FROM crm_reseller_ledger
+               WHERE entry_type='commission'
+                 AND (%s IS NULL OR created_at::date >= %s)
+                 AND (%s IS NULL OR created_at::date <= %s)""",
+            (start_date,start_date,end_date,end_date),
+        ).fetchone()
+        return {"period":{"start_date":start_date,"end_date":end_date},
+                "sales":sales,"payments":payments,"resellers":resellers,
+                "reseller_commissions":commissions}
 
 @api.get("/accounting/ledger", dependencies=[Depends(require_roles("admin","manager"))])
-def accounting_ledger():
+def accounting_ledger(start_date: date | None = None, end_date: date | None = None):
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(422, "Start date must not be after end date")
     with db() as conn:
         return conn.execute(
             """SELECT 'payment' AS kind,p.id,p.amount AS delta,p.method AS detail,
                       p.reference,p.received_by AS actor,p.created_at,p.sale_id
                FROM crm_payments p
+               WHERE (%s IS NULL OR p.created_at::date >= %s)
+                 AND (%s IS NULL OR p.created_at::date <= %s)
                UNION ALL
                SELECT 'reseller_'||l.entry_type AS kind,l.id,l.delta,l.description AS detail,
                       '' AS reference,l.created_by AS actor,l.created_at,l.sale_id
                FROM crm_reseller_ledger l
-               ORDER BY created_at DESC LIMIT 1000"""
+               WHERE (%s IS NULL OR l.created_at::date >= %s)
+                 AND (%s IS NULL OR l.created_at::date <= %s)
+               ORDER BY created_at DESC LIMIT 1000""",
+            (start_date,start_date,end_date,end_date,start_date,start_date,end_date,end_date),
+        ).fetchall()
+
+@api.get("/reports/sales-by-plan", dependencies=[Depends(require_roles("admin","manager"))])
+def sales_by_plan(start_date: date | None = None, end_date: date | None = None):
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(422, "Start date must not be after end date")
+    with db() as conn:
+        return conn.execute(
+            """SELECT p.id AS plan_id,p.name AS plan_name,p.currency,
+                      count(s.id) AS sales,COALESCE(sum(s.amount),0) AS invoiced,
+                      COALESCE(sum(s.paid),0) AS received,
+                      COALESCE(sum(s.amount-s.paid),0) AS receivable
+               FROM crm_plans p LEFT JOIN crm_sales s ON s.plan_id=p.id
+                 AND s.status <> 'cancelled'
+                 AND (%s IS NULL OR s.created_at::date >= %s)
+                 AND (%s IS NULL OR s.created_at::date <= %s)
+               GROUP BY p.id,p.name,p.currency ORDER BY invoiced DESC,p.name""",
+            (start_date,start_date,end_date,end_date),
+        ).fetchall()
+
+@api.get("/reports/reseller-performance", dependencies=[Depends(require_roles("admin","manager"))])
+def reseller_performance():
+    with db() as conn:
+        return conn.execute(
+            """SELECT r.id,r.name,u.username,r.commission_bps,r.is_active,
+                      COALESCE(sum(DISTINCT s.amount),0) AS sales_amount,
+                      count(DISTINCT s.id) AS sales_count,
+                      COALESCE(sum(DISTINCT l.delta) FILTER (WHERE l.entry_type='commission'),0) AS commission_total,
+                      COALESCE(sum(DISTINCT l.delta),0) AS wallet_balance
+               FROM crm_resellers r JOIN crm_users u ON u.id=r.user_id
+               LEFT JOIN crm_sales s ON s.reseller_id=r.id AND s.status <> 'cancelled'
+               LEFT JOIN crm_reseller_ledger l ON l.reseller_id=r.id
+               GROUP BY r.id,u.username ORDER BY sales_amount DESC,r.name"""
         ).fetchall()
