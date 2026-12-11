@@ -131,9 +131,19 @@ class RenewalCreate(BaseModel):
     paid: int = Field(default=0, ge=0, le=10**14)
     idempotency_key: str = Field(min_length=16, max_length=100)
 
+def _yes(value):
+    return str(value).strip().lower() in ("yes","true","1")
+
 def _plan_profile_exists(router_id, profile_name):
     row = get_inventory_row(router_id)
     with router_client(row) as client:
+        settings = client.settings()
+        if isinstance(settings,list) and settings:
+            settings = settings[0]
+        if not isinstance(settings,dict) or not _yes(settings.get("enabled")):
+            raise HTTPException(409, "Enable User Manager on the router before creating a sales plan")
+        if not _yes(settings.get("use-profiles")):
+            raise HTTPException(409, "Enable User Manager use-profiles before creating a sales plan")
         profiles = client.profiles()
     if not isinstance(profiles, list) or not any(isinstance(p, dict) and p.get("name") == profile_name for p in profiles):
         raise HTTPException(422, "Selected User Manager profile does not exist on this router")
@@ -376,6 +386,13 @@ def _provision_sale(sale_id: int, actor_name: str):
     try:
         router = get_inventory_row(sale["router_id"])
         with router_client(router) as client:
+            settings = client.settings()
+            if isinstance(settings,list) and settings:
+                settings = settings[0]
+            if not isinstance(settings,dict) or not _yes(settings.get("enabled")):
+                raise HTTPException(409, "User Manager is disabled on the router")
+            if not _yes(settings.get("use-profiles")):
+                raise HTTPException(409, "User Manager profile mode is disabled on the router")
             users = client.users()
             if not any(isinstance(u,dict) and u.get("name")==sale["router_username"] for u in users):
                 raise HTTPException(404, "User Manager username does not exist on the selected router")
