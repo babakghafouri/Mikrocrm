@@ -84,6 +84,23 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
         "idempotency_key":"payment-rest-key-0001"})
     assert paid.status_code == 201, paid.text
     assert paid.json()["status"] == "active"
+    payment_url = f"/api/crm/business/sales/{sale_id}/payments"
+    payment_payload = {
+        "amount":60000,"method":"cash","reference":"cash desk",
+        "idempotency_key":"payment-rest-key-0001",
+    }
+    replay = client.post(payment_url, headers=headers, json=payment_payload)
+    assert replay.status_code == 201, replay.text
+    assert replay.json()["id"] == sale_id
+    assert replay.json()["paid"] == 100000
+    assert replay.json()["status"] == "active"
+    for change in ({"method": "pos"}, {"reference": "other receipt"}, {"amount": 59999}):
+        conflict = client.post(payment_url, headers=headers, json={**payment_payload, **change})
+        assert conflict.status_code == 409, conflict.text
+    with biz.db() as conn:
+        assert conn.execute(
+            "SELECT count(*) AS n FROM crm_payments WHERE sale_id=%s", (sale_id,)
+        ).fetchone()["n"] == 2  # initial payment plus one manual payment
     repeated = client.post("/api/crm/business/sales",headers=headers,json={
         "customer_id":customer_id,"plan_id":plan_id,"router_username":"subscriber01",
         "paid":40000,"idempotency_key":"sale-partial-key-0001"})

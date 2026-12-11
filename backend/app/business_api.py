@@ -572,22 +572,36 @@ def add_payment(sale_id: int, body: PaymentCreate, actor=Depends(require_roles("
         sale = conn.execute("SELECT * FROM crm_sales WHERE id=%s FOR UPDATE", (sale_id,)).fetchone()
         if not sale:
             raise HTTPException(404, "Sale not found")
-        if sale["status"] == "cancelled":
-            raise HTTPException(409, "Cannot record payment for a cancelled sale")
         if actor["role"] == "reseller" and sale["reseller_id"] != _reseller_for_actor(actor)["id"]:
             raise HTTPException(403, "Cannot record payment for another reseller's sale")
+
+        def replay(existing):
+            if (existing["sale_id"], existing["amount"], existing["method"], existing["reference"]) != (
+                sale_id, body.amount, body.method, body.reference
+            ):
+                raise HTTPException(409, "Payment idempotency conflict")
+            return _sale_view(conn, sale_id)
+
         old = conn.execute("SELECT * FROM crm_payments WHERE idempotency_key=%s", (body.idempotency_key,)).fetchone()
         if old:
-            if old["sale_id"] != sale_id or old["amount"] != body.amount:
-                raise HTTPException(409, "Payment idempotency conflict")
-            return old
+            return replay(old)
+        if sale["status"] == "cancelled":
+            raise HTTPException(409, "Cannot record payment for a cancelled sale")
+        if body.idempotency_key.startswith("initial-"):
+            raise HTTPException(422, "Payment idempotency key is reserved")
         if sale["paid"] + body.amount > sale["amount"]:
             raise HTTPException(422, "Payment exceeds outstanding balance")
         payment = conn.execute(
             """INSERT INTO crm_payments(sale_id,amount,method,reference,idempotency_key,received_by)
-               VALUES (%s,%s,%s,%s,%s,%s) RETURNING *""",
+               VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING RETURNING id""",
             (sale_id,body.amount,body.method,body.reference,body.idempotency_key,actor["username"]),
         ).fetchone()
+        if not payment:
+            # A different sale can race us on the unique key even though this sale is locked.
+            old = conn.execute("SELECT * FROM crm_payments WHERE idempotency_key=%s", (body.idempotency_key,)).fetchone()
+            if old:
+                return replay(old)
+            raise HTTPException(409, "Payment idempotency conflict")
         conn.execute("UPDATE crm_sales SET paid=paid+%s,status=CASE WHEN paid+%s>=amount THEN 'pending_provisioning' ELSE 'pending_payment' END WHERE id=%s",
                      (body.amount,body.amount,sale_id))
         audit(conn, actor["username"], "payment_recorded", "sale", sale_id)
