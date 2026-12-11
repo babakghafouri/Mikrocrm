@@ -82,6 +82,14 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert repeated.status_code == 201
     assert repeated.json()["id"] == sale_id
     assert repeated.json()["status"] == "active"
+    changed_plan = client.patch("/api/crm/business/plans/"+str(plan_id),headers=headers,json={"profile":"changed-profile","currency":"EUR"})
+    assert changed_plan.status_code == 200
+    snapshot_sale = client.get("/api/crm/business/sales",headers=headers).json()[0]
+    assert snapshot_sale["currency"] == "IRR"
+    snapshot_subscriptions = client.get("/api/crm/business/subscriptions",headers=headers).json()
+    assert snapshot_subscriptions[0]["profile_name"] == "basic-30d"
+    restored_plan = client.patch("/api/crm/business/plans/"+str(plan_id),headers=headers,json={"profile":"basic-30d","currency":"IRR"})
+    assert restored_plan.status_code == 200
     subscriptions = client.get("/api/crm/business/subscriptions",headers=headers)
     assert subscriptions.status_code == 200
     assert len(subscriptions.json()) == 1
