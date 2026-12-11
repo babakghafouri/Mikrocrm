@@ -235,7 +235,7 @@ class ProfileUpdate(BaseModel):
     name_for_users: str | None = Field(default=None, max_length=128)
     comment: str | None = Field(default=None, max_length=255)
     starts_when: str | None = Field(default=None, pattern=r"^(assigned|first-auth)$")
-    validity: str | None = Field(default=None, pattern=r"^(unlimited|[0-9]+[smhdw])$")
+    validity: str | None = Field(default=None, pattern=r"^(unlimited|(?:[0-9]+[wdhms]){1,5})$")
     override_shared_users: str | None = Field(default=None, pattern=r"^(off|unlimited|[1-9][0-9]{0,3})$")
 
 class LimitationCreate(BaseModel):
@@ -255,7 +255,7 @@ class LimitationUpdate(BaseModel):
     download_limit: int | None = Field(default=None, ge=0, le=10**15)
     upload_limit: int | None = Field(default=None, ge=0, le=10**15)
     transfer_limit: int | None = Field(default=None, ge=0, le=10**15)
-    uptime_limit: str | None = Field(default=None, pattern=r"^(?:[0-9]+[smhdw]|[0-9]{1,3}:[0-5][0-9]:[0-5][0-9])$")
+    uptime_limit: str | None = Field(default=None, pattern=r"^(?:[0-9]+[wdhms]|[0-9]{1,3}:[0-5][0-9]:[0-5][0-9])$")
     rate_limit_rx: str | None = Field(default=None, max_length=32, pattern=r"^[0-9kKmMgG/]*$")
     rate_limit_tx: str | None = Field(default=None, max_length=32, pattern=r"^[0-9kKmMgG/]*$")
     reset_counters_interval: str | None = Field(default=None, pattern=r"^(hourly|daily|weekly|monthly|disabled)$")
