@@ -113,3 +113,46 @@ def test_user_manager_crud_routes(configured, monkeypatch):
     assert deleted.status_code == 200
     assert calls[2] == ("delete", "*1")
     assert client.post(base, json={"name": "x", "password": "x"}).status_code == 401
+
+
+def test_profile_limitation_and_assignment_routes(configured, monkeypatch):
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer " + "a"*32}
+    calls = []
+    class FakeRouter:
+        def profiles(self): return [{".id":"*p1","name":"monthly","validity":"30d"}]
+        def limitations(self): return [{".id":"*l1","name":"monthly-cap","download-limit":"10737418240"}]
+        def profile_limitations(self): return [{".id":"*pl1","profile":"monthly","limitation":"monthly-cap"}]
+        def user_profiles(self, username=None): return [{".id":"*up1","user":username or "demo","profile":"monthly","state":"running"}]
+        def create_profile(self, payload): calls.append(("profile",payload)); return {"name":payload["name"]}
+        def update_profile(self, item_id, payload): calls.append(("profile_patch",item_id,payload)); return {}
+        def delete_profile(self, item_id): calls.append(("profile_delete",item_id))
+        def create_limitation(self, payload): calls.append(("limitation",payload)); return {}
+        def update_limitation(self, item_id, payload): calls.append(("limitation_patch",item_id,payload)); return {}
+        def delete_limitation(self, item_id): calls.append(("limitation_delete",item_id))
+        def create_profile_limitation(self, payload): calls.append(("profile_limitation",payload)); return {}
+        def delete_profile_limitation(self, item_id): calls.append(("profile_limitation_delete",item_id))
+        def assign_profile(self, username, profile): calls.append(("assign",username,profile)); return {}
+        def delete_user_profile(self, item_id): calls.append(("unassign",item_id))
+    fake = FakeRouter()
+    monkeypatch.setattr(inv, "_call", lambda router_id, operation: operation(fake))
+    monkeypatch.setattr(inv, "db", lambda: nullcontext(object()))
+    monkeypatch.setattr(inv, "audit", lambda *args: None)
+    base = "/api/crm/router-inventory/lab"
+    assert client.get(base+"/profiles",headers=headers).json()[0]["name"] == "monthly"
+    assert client.get(base+"/limitations",headers=headers).json()[0]["name"] == "monthly-cap"
+    assert client.get(base+"/profile-limitations",headers=headers).json()[0]["profile"] == "monthly"
+    assert client.get(base+"/user-profiles?username=demo",headers=headers).json()[0]["user"] == "demo"
+    assert client.post(base+"/profiles",headers=headers,json={"name":"monthly","validity":"30d"}).status_code == 201
+    assert calls[-1] == ("profile",{"name":"monthly","name-for-users":"","comment":"","starts-when":"assigned","validity":"30d","override-shared-users":"off"})
+    assert client.patch(base+"/profiles/%2Ap1",headers=headers,json={"validity":"60d"}).status_code == 200
+    assert client.delete(base+"/profiles/%2Ap1",headers=headers).status_code == 200
+    assert client.post(base+"/limitations",headers=headers,json={"name":"monthly-cap","download_limit":1024}).status_code == 201
+    assert calls[-1][1]["download-limit"] == 1024
+    assert client.post(base+"/profile-limitations",headers=headers,json={"profile":"monthly","limitation":"monthly-cap"}).status_code == 201
+    assert calls[-1][1]["from-time"] == "00:00:00"
+    assert client.post(base+"/users/demo/profiles",headers=headers,json={"profile":"monthly"}).status_code == 201
+    assert calls[-1] == ("assign","demo","monthly")
+    assert client.delete(base+"/user-profiles/%2Aup1",headers=headers).status_code == 200
+    assert client.post(base+"/profiles",headers=headers,json={"name":"bad/name"}).status_code == 422
+    assert client.post(base+"/users/demo/profiles",json={"profile":"monthly"}).status_code == 401
