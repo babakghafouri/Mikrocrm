@@ -528,6 +528,41 @@ def list_subscriptions(actor=Depends(require_roles("admin","manager","sales","su
                ORDER BY sub.id DESC LIMIT 500"""
         ).fetchall()
 
+@api.post("/subscriptions/{subscription_id}/sync", dependencies=[Depends(require_roles("admin","manager","sales","support","reseller"))])
+def sync_subscription(subscription_id: int, actor=Depends(require_roles("admin","manager","sales","support","reseller"))):
+    with db() as conn:
+        sub = conn.execute(
+            """SELECT sub.*,s.reseller_id FROM crm_subscriptions sub
+               JOIN crm_sales s ON s.id=sub.sale_id WHERE sub.id=%s""",
+            (subscription_id,),
+        ).fetchone()
+    if not sub:
+        raise HTTPException(404, "Subscription not found")
+    if actor["role"] == "reseller" and sub["reseller_id"] != _reseller_for_actor(actor)["id"]:
+        raise HTTPException(403, "Cannot sync another reseller's subscription")
+    try:
+        router = get_inventory_row(sub["router_id"])
+        with router_client(router) as client:
+            records = client.user_profiles(sub["router_username"])
+        match = next((x for x in records if isinstance(x,dict) and
+                      ((sub["assignment_id"] and x.get(".id")==sub["assignment_id"]) or
+                       (x.get("user")==sub["router_username"] and x.get("profile")==sub["profile_name"]))), None)
+        if not match:
+            state = "missing"
+            end_time = ""
+        else:
+            state = str(match.get("state","running"))
+            end_time = str(match.get("end-time",""))
+    except Exception:
+        raise HTTPException(502, "Could not synchronize subscription with User Manager") from None
+    with db() as conn:
+        conn.execute(
+            "UPDATE crm_subscriptions SET state=%s,router_end_time=%s,last_synced_at=now() WHERE id=%s",
+            (state,end_time,subscription_id),
+        )
+        audit(conn, actor["username"], "subscription_synced", "subscription", subscription_id)
+        return conn.execute("SELECT * FROM crm_subscriptions WHERE id=%s", (subscription_id,)).fetchone()
+
 @api.post("/subscriptions/{subscription_id}/renew", status_code=201, dependencies=[Depends(require_roles("admin","manager","sales","reseller"))])
 def renew_subscription(subscription_id: int, body: RenewalCreate, actor=Depends(require_roles("admin","manager","sales","reseller"))):
     with db() as conn:
