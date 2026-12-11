@@ -101,13 +101,22 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert reseller_login.status_code == 200
     reseller_headers = {"Authorization":"Bearer "+reseller_login.json()["access_token"]}
     assert client.get("/api/auth/me",headers=reseller_headers).json()["role"] == "reseller"
-    assert client.get("/api/crm/customers",headers=reseller_headers).status_code == 200
+    reseller_customer_list = client.get("/api/crm/customers",headers=reseller_headers)
+    assert reseller_customer_list.status_code == 200
+    assert reseller_customer_list.json() == []
+    reseller_customer = client.post("/api/crm/customers",headers=reseller_headers,json={"name":"Agent Customer","phone":"09123333333"})
+    assert reseller_customer.status_code == 201
+    reseller_customer_id = reseller_customer.json()["id"]
     assert client.get("/api/crm/business/plans",headers=reseller_headers).status_code == 200
     assert client.get("/api/crm/router-inventory",headers=reseller_headers).status_code == 403
     assert client.get("/api/crm/business/resellers/me",headers=reseller_headers).status_code == 200
     assert client.get("/api/crm/business/resellers",headers=reseller_headers).status_code == 403
-    reseller_sale = client.post("/api/crm/business/sales",headers=headers,json={
+    forbidden_sale = client.post("/api/crm/business/sales",headers=reseller_headers,json={
         "customer_id":customer_id,"plan_id":plan_id,"router_username":"subscriber01",
+        "paid":100000,"idempotency_key":"reseller-forbidden-sale-001"})
+    assert forbidden_sale.status_code == 403
+    reseller_sale = client.post("/api/crm/business/sales",headers=headers,json={
+        "customer_id":reseller_customer_id,"plan_id":plan_id,"router_username":"subscriber01",
         "paid":100000,"reseller_id":reseller_id,"idempotency_key":"reseller-sale-key-0001"})
     assert reseller_sale.status_code == 201, reseller_sale.text
     assert reseller_sale.json()["status"] == "active"
@@ -115,7 +124,7 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert ledger.status_code == 200
     assert [x["entry_type"] for x in ledger.json()] == ["commission","sale_debit","credit"]
     low_credit_sale = client.post("/api/crm/business/sales",headers=reseller_headers,json={
-        "customer_id":customer_id,"plan_id":plan_id,"router_username":"subscriber01",
+        "customer_id":reseller_customer_id,"plan_id":plan_id,"router_username":"subscriber01",
         "paid":100000,"idempotency_key":"reseller-sale-key-0002"})
     assert low_credit_sale.status_code == 201
     assert low_credit_sale.json()["status"] == "pending_credit"
