@@ -113,15 +113,15 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     ledger = client.get(f"/api/crm/business/resellers/{reseller_id}/ledger",headers=headers)
     assert ledger.status_code == 200
     assert [x["entry_type"] for x in ledger.json()] == ["commission","sale_debit","credit"]
-    low_credit_sale = client.post("/api/crm/business/sales",headers=headers,json={
+    low_credit_sale = client.post("/api/crm/business/sales",headers=reseller_headers,json={
         "customer_id":customer_id,"plan_id":plan_id,"router_username":"subscriber01",
-        "paid":100000,"reseller_id":reseller_id,"idempotency_key":"reseller-sale-key-0002"})
+        "paid":100000,"idempotency_key":"reseller-sale-key-0002"})
     assert low_credit_sale.status_code == 201
     assert low_credit_sale.json()["status"] == "pending_credit"
     added_credit = client.post(f"/api/crm/business/resellers/{reseller_id}/credit",headers=headers,json={
         "amount":100000,"description":"Top-up for next sale","idempotency_key":"reseller-credit-key-02"})
     assert added_credit.status_code == 201
-    retry = client.post(f"/api/crm/business/sales/{low_credit_sale.json()['id']}/provision",headers=headers)
+    retry = client.post(f"/api/crm/business/sales/{low_credit_sale.json()['id']}/provision",headers=reseller_headers)
     assert retry.status_code == 200
     assert retry.json()["status"] == "active"
     summary = client.get("/api/crm/business/accounting/summary",headers=headers)
