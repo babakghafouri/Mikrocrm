@@ -84,7 +84,7 @@ class ActiveChange(BaseModel):
     is_active: bool
 
 class RoleChange(BaseModel):
-    role: str = Field(pattern=r"^(admin|manager|sales|support)$")
+    role: str = Field(pattern=r"^(admin|manager|sales|support|reseller)$")
 
 def _db():
     from app.core import db
