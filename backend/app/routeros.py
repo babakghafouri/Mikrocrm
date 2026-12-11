@@ -63,6 +63,10 @@ class RouterOS:
         return self._put("user-manager/user-profile", {"user": username, "profile": profile_name})
     def delete_user_profile(self, assignment_id):
         self._delete("user-manager/user-profile/" + str(assignment_id))
+    def activate_user_profile(self, assignment_id):
+        response = self.client.post("user-manager/user-profile/activate-user-profile", json={"numbers": str(assignment_id)})
+        response.raise_for_status()
+        return response.json() if response.content else {}
     def _put(self, path, payload):
         response = self.client.put(path, json=payload)
         response.raise_for_status()
