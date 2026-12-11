@@ -94,6 +94,33 @@ def _db():
     from app.core import db
     return db()
 
+def initialize_security_audit():
+    with _db() as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS crm_security_audit (
+                id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                actor_user_id bigint REFERENCES crm_users(id) ON DELETE SET NULL,
+                actor_username text NOT NULL,
+                event_type text NOT NULL,
+                subject_user_id bigint REFERENCES crm_users(id) ON DELETE SET NULL,
+                subject_username text NOT NULL DEFAULT '',
+                success boolean NOT NULL DEFAULT true,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )"""
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS crm_security_audit_created_at_idx ON crm_security_audit(created_at DESC)"
+        )
+
+def security_audit(conn, actor_username, event_type, *, actor_user_id=None,
+                   subject_username="", subject_user_id=None, success=True):
+    conn.execute(
+        """INSERT INTO crm_security_audit(
+               actor_user_id,actor_username,event_type,subject_user_id,subject_username,success
+           ) VALUES (%s,%s,%s,%s,%s,%s)""",
+        (actor_user_id,actor_username,event_type,subject_user_id,subject_username,success),
+    )
+
 def bootstrap_admin():
     username = os.environ.get("CRM_BOOTSTRAP_ADMIN_USERNAME", "").strip().lower()
     password = os.environ.get("CRM_BOOTSTRAP_ADMIN_PASSWORD", "")
@@ -108,13 +135,22 @@ def bootstrap_admin():
             inserted = conn.execute("INSERT INTO crm_users(username,password_hash,role) VALUES (%s,%s,'admin') ON CONFLICT (username) DO NOTHING RETURNING id", (username, encoded)).fetchone()
             if not inserted:
                 raise RuntimeError("Bootstrap username already exists; choose a different username")
+            security_audit(conn, "system", "bootstrap_admin_created",
+                           subject_username=username, subject_user_id=inserted["id"])
 
 @router.post("/login")
 def login(body: Login):
     username = body.username.strip().lower()
     with _db() as conn:
         user = conn.execute("SELECT id,username,password_hash,role,is_active,token_version FROM crm_users WHERE username=%s", (username,)).fetchone()
-    if not user or not user["is_active"] or not verify_password(body.password, user["password_hash"]):
+        valid = bool(user and user["is_active"] and verify_password(body.password, user["password_hash"]))
+        security_audit(
+            conn, username, "login_succeeded" if valid else "login_failed",
+            actor_user_id=user["id"] if valid else None,
+            subject_username=username, subject_user_id=user["id"] if user else None,
+            success=valid,
+        )
+    if not valid:
         raise HTTPException(401, "Invalid username or password")
     return {"access_token": issue_token(user["id"], user["role"], user["username"], user["token_version"]), "token_type": "bearer", "expires_in": 28800}
 
@@ -142,12 +178,26 @@ def me(user=Depends(current_user)):
 def change_password(body: PasswordChange, user=Depends(current_user)):
     with _db() as conn:
         row = conn.execute("SELECT password_hash FROM crm_users WHERE id=%s", (user["id"],)).fetchone()
-        if not row or not verify_password(body.current_password, row["password_hash"]):
-            raise HTTPException(401, "Current password is incorrect")
-        updated = conn.execute(
-            "UPDATE crm_users SET password_hash=%s,token_version=token_version+1 WHERE id=%s RETURNING id,token_version",
-            (hash_password(body.new_password), user["id"]),
-        ).fetchone()
+        valid = bool(row and verify_password(body.current_password, row["password_hash"]))
+        if not valid:
+            security_audit(
+                conn, user["username"], "password_change_failed",
+                actor_user_id=user["id"], subject_username=user["username"],
+                subject_user_id=user["id"], success=False,
+            )
+        else:
+            updated = conn.execute(
+                "UPDATE crm_users SET password_hash=%s,token_version=token_version+1 WHERE id=%s RETURNING id,token_version",
+                (hash_password(body.new_password), user["id"]),
+            ).fetchone()
+            if updated:
+                security_audit(
+                    conn, user["username"], "password_changed",
+                    actor_user_id=user["id"], subject_username=user["username"],
+                    subject_user_id=user["id"],
+                )
+    if not valid:
+        raise HTTPException(401, "Current password is incorrect")
     if not updated:
         raise HTTPException(404, "User not found")
     return {"changed": True}
@@ -158,16 +208,25 @@ def users(_admin=Depends(require_admin)):
         return conn.execute("SELECT id,username,role,is_active,created_at FROM crm_users ORDER BY id").fetchall()
 
 @router.post("/users", status_code=201)
-def create_user(body: NewUser, _admin=Depends(require_admin)):
+def create_user(body: NewUser, admin=Depends(require_admin)):
     username = body.username.strip().lower()
     password_hash = hash_password(body.password)
     with _db() as conn:
         try:
-            return conn.execute("INSERT INTO crm_users(username,password_hash,role) VALUES (%s,%s,%s) RETURNING id,username,role,is_active,created_at", (username,password_hash,body.role)).fetchone()
+            created = conn.execute(
+                "INSERT INTO crm_users(username,password_hash,role) VALUES (%s,%s,%s) RETURNING id,username,role,is_active,created_at",
+                (username,password_hash,body.role),
+            ).fetchone()
         except Exception as exc:
             if getattr(exc, "sqlstate", None) == "23505":
                 raise HTTPException(409, "Username already exists") from None
             raise
+        security_audit(
+            conn, admin["username"], "user_created",
+            actor_user_id=admin["id"], subject_username=created["username"],
+            subject_user_id=created["id"],
+        )
+        return created
 
 @router.patch("/users/{user_id}/active")
 def set_user_active(user_id: int, body: ActiveChange, admin=Depends(require_admin)):
@@ -175,6 +234,12 @@ def set_user_active(user_id: int, body: ActiveChange, admin=Depends(require_admi
         raise HTTPException(409, "You cannot deactivate your own account")
     with _db() as conn:
         user = conn.execute("UPDATE crm_users SET is_active=%s,token_version=token_version+1 WHERE id=%s RETURNING id,username,role,is_active", (body.is_active,user_id)).fetchone()
+        if user:
+            security_audit(
+                conn, admin["username"], "user_activated" if body.is_active else "user_deactivated",
+                actor_user_id=admin["id"], subject_username=user["username"],
+                subject_user_id=user["id"],
+            )
     if not user:
         raise HTTPException(404, "User not found")
     return user
@@ -185,6 +250,12 @@ def set_user_role(user_id: int, body: RoleChange, admin=Depends(require_admin)):
         raise HTTPException(409, "You cannot remove your own administrator role")
     with _db() as conn:
         user = conn.execute("UPDATE crm_users SET role=%s,token_version=token_version+1 WHERE id=%s RETURNING id,username,role,is_active", (body.role,user_id)).fetchone()
+        if user:
+            security_audit(
+                conn, admin["username"], "user_role_changed",
+                actor_user_id=admin["id"], subject_username=user["username"],
+                subject_user_id=user["id"],
+            )
     if not user:
         raise HTTPException(404, "User not found")
     return user

@@ -30,12 +30,15 @@ def test_token_requires_secret(monkeypatch):
     monkeypatch.delenv("CRM_JWT_SECRET", raising=False)
     assert decode_token("bad.token") is None
 
-def test_login_is_not_open_to_invalid_user(monkeypatch):
+def test_login_is_not_open_to_invalid_user_and_records_failure(monkeypatch):
+    events = []
     class Cursor:
         def fetchone(self):
             return None
     class Connection:
-        def execute(self, *args):
+        def execute(self, query, params=()):
+            if query.startswith("INSERT INTO crm_security_audit"):
+                events.append(params)
             return Cursor()
     @contextmanager
     def fake_db():
@@ -44,6 +47,7 @@ def test_login_is_not_open_to_invalid_user(monkeypatch):
     response = TestClient(app).post("/api/auth/login", json={"username":"seller","password":"bad"})
     assert response.status_code == 401
     assert response.json()["detail"] == "Invalid username or password"
+    assert events and events[0][2] == "login_failed" and events[0][-1] is False
 
 def test_sales_role_cannot_access_financial_summary(monkeypatch):
     app.dependency_overrides[authorize] = lambda: {"id": 8, "username": "seller", "role": "sales"}
@@ -57,6 +61,7 @@ def test_sales_role_cannot_access_financial_summary(monkeypatch):
 def test_change_password_verifies_old_password_and_stores_hash(monkeypatch):
     old_hash = hash_password("old-password-is-long-enough")
     state = {"password_hash": old_hash}
+    events = []
     class Cursor:
         def __init__(self, row): self.row = row
         def fetchone(self): return self.row
@@ -64,8 +69,13 @@ def test_change_password_verifies_old_password_and_stores_hash(monkeypatch):
         def execute(self, query, params):
             if query.startswith("SELECT password_hash"):
                 return Cursor({"password_hash":state["password_hash"]})
-            state["password_hash"] = params[0]
-            return Cursor({"id":7})
+            if query.startswith("UPDATE crm_users"):
+                state["password_hash"] = params[0]
+                return Cursor({"id":7,"token_version":1})
+            if query.startswith("INSERT INTO crm_security_audit"):
+                events.append(params)
+                return Cursor(None)
+            raise AssertionError("Unexpected SQL in password-change test")
     @contextmanager
     def fake_db():
         yield Connection()
@@ -81,5 +91,7 @@ def test_change_password_verifies_old_password_and_stores_hash(monkeypatch):
         assert changed.status_code == 200
         assert state["password_hash"] != "new-password-is-long-enough"
         assert verify_password("new-password-is-long-enough",state["password_hash"])
+        assert [event[2] for event in events] == ["password_change_failed","password_changed"]
+        assert events[0][-1] is False and events[1][-1] is True
     finally:
         app.dependency_overrides.clear()
