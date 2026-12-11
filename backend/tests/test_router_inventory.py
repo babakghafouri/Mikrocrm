@@ -124,6 +124,7 @@ def test_profile_limitation_and_assignment_routes(configured, monkeypatch):
     headers = {"Authorization": "Bearer " + "a"*32}
     calls = []
     class FakeRouter:
+        def settings(self): return {"enabled":"yes","use-profiles":"yes"}
         def profiles(self): return [{".id":"*p1","name":"monthly","validity":"30d"}]
         def limitations(self): return [{".id":"*l1","name":"monthly-cap","download-limit":"10737418240"}]
         def profile_limitations(self): return [{".id":"*pl1","profile":"monthly","limitation":"monthly-cap"}]
@@ -205,3 +206,42 @@ def test_routeros_user_manager_methods_use_rest_verbs():
     assert ("POST","/rest/user-manager/user-profile/activate-user-profile") in requests
     assert ("POST","/rest/user-manager/user/monitor") in requests
     assert ("DELETE","/rest/user-manager/user-profile/*1") in requests
+
+
+@pytest.mark.parametrize(("settings", "expected_status"), [
+    ({"enabled": "no", "use-profiles": "yes"}, 409),
+    ([{"enabled": "yes", "use-profiles": "no"}], 409),
+    ([], 502),
+])
+def test_profile_assignment_and_activation_require_profile_mode(configured, monkeypatch, settings, expected_status):
+    requests = []
+    def handler(request):
+        requests.append((request.method, request.url.path))
+        assert request.method == "GET"
+        return httpx.Response(200, json=settings)
+
+    monkeypatch.setattr(inv, "get_inventory_row", lambda router_id: {})
+    monkeypatch.setattr(inv, "router_client", lambda row: RouterOS(
+        "https://lab.invalid", "reader", "secret", transport=httpx.MockTransport(handler)
+    ))
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer " + "a"*32}
+    base = "/api/crm/router-inventory/lab"
+    assert client.post(base + "/users/TEST-user/profiles", headers=headers,
+                       json={"profile": "TEST-profile"}).status_code == expected_status
+    assert client.post(base + "/user-profiles/%2A1/activate",
+                       headers=headers).status_code == expected_status
+    assert requests == [("GET", "/rest/user-manager")] * 2
+
+
+@pytest.mark.parametrize("value", ["", ".", "..", "invalid value"])
+def test_adapter_rejects_invalid_record_ids_before_requests(value):
+    def handler(request):
+        pytest.fail("invalid RouterOS record ID reached the transport")
+
+    with RouterOS("https://lab.invalid", "reader", "secret",
+                  transport=httpx.MockTransport(handler)) as client:
+        for action in (client.delete_user, client.delete_profile, client.delete_limitation,
+                       client.delete_profile_limitation, client.delete_user_profile):
+            with pytest.raises(ValueError, match="Invalid RouterOS record ID"):
+                action(value)

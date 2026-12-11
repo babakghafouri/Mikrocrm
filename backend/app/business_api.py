@@ -172,12 +172,9 @@ def _reseller_for_actor(actor):
 
 def _sale_view(conn, sale_id):
     return conn.execute(
-        """SELECT s.*, c.name AS customer_name, p.name AS plan_name,
-                  p.profile AS profile_name, p.currency,
-                  r.name AS reseller_name
+        """SELECT s.*, c.name AS customer_name, r.name AS reseller_name
            FROM crm_sales s
            JOIN crm_customers c ON c.id=s.customer_id
-           JOIN crm_plans p ON p.id=s.plan_id
            LEFT JOIN crm_resellers r ON r.id=s.reseller_id
            WHERE s.id=%s""",
         (sale_id,),
@@ -370,34 +367,34 @@ def reseller_ledger(reseller_id: int, actor=Depends(require_roles("admin","manag
 def _refund_reseller_wallet(sale_id: int, actor_name: str, attempt: int):
     with db() as conn:
         sale = conn.execute(
-            """SELECT s.reseller_id,s.amount,s.wallet_charged,r.commission_bps
-               FROM crm_sales s LEFT JOIN crm_resellers r ON r.id=s.reseller_id
-               WHERE s.id=%s""",
+            """SELECT reseller_id,wallet_charged,provision_attempts
+               FROM crm_sales WHERE id=%s FOR UPDATE""",
             (sale_id,),
         ).fetchone()
-        if not sale or not sale["reseller_id"] or not sale["wallet_charged"]:
+        if (not sale or not sale["reseller_id"] or not sale["wallet_charged"]
+                or sale["provision_attempts"] != attempt):
             return
-        if sale["amount"] > 0:
+        for kind, entry_type, description in (
+            ("debit", "adjustment", "Refund after failed provisioning"),
+            ("commission", "commission", "Reverse commission after failed provisioning"),
+        ):
+            suffix = f"{sale_id}-{attempt}"
             conn.execute(
                 """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
-                   VALUES (%s,%s,'adjustment',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
-                (sale["reseller_id"],sale["amount"],"Refund after failed provisioning",sale_id,"sale-refund-debit-"+str(sale_id)+"-"+str(attempt),actor_name),
+                   SELECT reseller_id,-delta,%s,%s,sale_id,%s,%s
+                   FROM crm_reseller_ledger
+                   WHERE reseller_id=%s AND sale_id=%s AND idempotency_key=%s
+                   ON CONFLICT (idempotency_key) DO NOTHING""",
+                (entry_type,description,f"sale-refund-{kind}-{suffix}",actor_name,
+                 sale["reseller_id"],sale_id,f"sale-{kind}-{suffix}"),
             )
-            commission = sale["amount"] * (sale["commission_bps"] or 0) // 10000
-            if commission:
-                conn.execute(
-                    """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
-                       VALUES (%s,%s,'commission',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
-                    (sale["reseller_id"],-commission,"Reverse commission after failed provisioning",sale_id,"sale-refund-commission-"+str(sale_id)+"-"+str(attempt),actor_name),
-                )
         conn.execute("UPDATE crm_sales SET wallet_charged=false WHERE id=%s", (sale_id,))
 
 def _provision_sale(sale_id: int, actor_name: str):
     with db() as conn:
         sale = conn.execute(
-            """SELECT s.*,p.profile,p.duration_days,p.router_id,p.name AS plan_name,p.currency,
-                      p.is_active,r.is_active AS reseller_active,r.commission_bps,r.wallet_currency
-               FROM crm_sales s JOIN crm_plans p ON p.id=s.plan_id
+            """SELECT s.*,r.is_active AS reseller_active,r.commission_bps,r.wallet_currency
+               FROM crm_sales s
                LEFT JOIN crm_resellers r ON r.id=s.reseller_id
                WHERE s.id=%s FOR UPDATE OF s""",
             (sale_id,),
@@ -572,22 +569,36 @@ def add_payment(sale_id: int, body: PaymentCreate, actor=Depends(require_roles("
         sale = conn.execute("SELECT * FROM crm_sales WHERE id=%s FOR UPDATE", (sale_id,)).fetchone()
         if not sale:
             raise HTTPException(404, "Sale not found")
-        if sale["status"] == "cancelled":
-            raise HTTPException(409, "Cannot record payment for a cancelled sale")
         if actor["role"] == "reseller" and sale["reseller_id"] != _reseller_for_actor(actor)["id"]:
             raise HTTPException(403, "Cannot record payment for another reseller's sale")
+
+        def replay(existing):
+            if (existing["sale_id"], existing["amount"], existing["method"], existing["reference"]) != (
+                sale_id, body.amount, body.method, body.reference
+            ):
+                raise HTTPException(409, "Payment idempotency conflict")
+            return _sale_view(conn, sale_id)
+
         old = conn.execute("SELECT * FROM crm_payments WHERE idempotency_key=%s", (body.idempotency_key,)).fetchone()
         if old:
-            if old["sale_id"] != sale_id or old["amount"] != body.amount:
-                raise HTTPException(409, "Payment idempotency conflict")
-            return old
+            return replay(old)
+        if sale["status"] == "cancelled":
+            raise HTTPException(409, "Cannot record payment for a cancelled sale")
+        if body.idempotency_key.startswith("initial-"):
+            raise HTTPException(422, "Payment idempotency key is reserved")
         if sale["paid"] + body.amount > sale["amount"]:
             raise HTTPException(422, "Payment exceeds outstanding balance")
         payment = conn.execute(
             """INSERT INTO crm_payments(sale_id,amount,method,reference,idempotency_key,received_by)
-               VALUES (%s,%s,%s,%s,%s,%s) RETURNING *""",
+               VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING RETURNING id""",
             (sale_id,body.amount,body.method,body.reference,body.idempotency_key,actor["username"]),
         ).fetchone()
+        if not payment:
+            # A different sale can race us on the unique key even though this sale is locked.
+            old = conn.execute("SELECT * FROM crm_payments WHERE idempotency_key=%s", (body.idempotency_key,)).fetchone()
+            if old:
+                return replay(old)
+            raise HTTPException(409, "Payment idempotency conflict")
         conn.execute("UPDATE crm_sales SET paid=paid+%s,status=CASE WHEN paid+%s>=amount THEN 'pending_provisioning' ELSE 'pending_payment' END WHERE id=%s",
                      (body.amount,body.amount,sale_id))
         audit(conn, actor["username"], "payment_recorded", "sale", sale_id)
