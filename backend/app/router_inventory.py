@@ -66,7 +66,9 @@ def target(host, port):
         networks = [ipaddress.IPv4Network(n.strip(), strict=True) for n in os.getenv("CRM_ROUTER_ALLOWED_CIDRS", "").split(",") if n.strip()]
         ports = {int(p) for p in os.getenv("CRM_ROUTER_ALLOWED_PORTS", "443").split(",")}
         if (ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified
-            or ip.is_reserved or not any(ip in n for n in networks) or port not in ports):
+            or ip.is_reserved or not any(ip in n for n in networks) or port not in ports
+            or any(ip in n and n.prefixlen < 31 and ip in (n.network_address, n.broadcast_address)
+                   for n in networks)):
             raise ValueError()
     except ValueError:
         raise HTTPException(422, "Router IP or port is outside the configured allowlist") from None
