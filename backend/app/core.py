@@ -17,8 +17,8 @@ def authorize(authorization: Annotated[str | None, Header()] = None):
     if not payload:
         raise HTTPException(401, "Unauthorized")
     with db() as conn:
-        user = conn.execute("SELECT id,username,role,is_active FROM crm_users WHERE id=%s", (int(payload["sub"]),)).fetchone()
-    if not user or not user["is_active"]:
+        user = conn.execute("SELECT id,username,role,is_active,token_version FROM crm_users WHERE id=%s", (int(payload["sub"]),)).fetchone()
+    if not user or not user["is_active"] or payload.get("ver",0) != user["token_version"]:
         raise HTTPException(401, "Unauthorized")
     return user
 
@@ -38,8 +38,10 @@ CREATE TABLE IF NOT EXISTS crm_users (
  password_hash text NOT NULL,
  role text NOT NULL CHECK (role IN ('admin','manager','sales','support','reseller')),
  is_active boolean NOT NULL DEFAULT true,
+ token_version bigint NOT NULL DEFAULT 0,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE crm_users ADD COLUMN IF NOT EXISTS token_version bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS crm_customers (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  name text NOT NULL, phone text NOT NULL DEFAULT '',
