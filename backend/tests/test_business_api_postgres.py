@@ -137,14 +137,14 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert retry.json()["status"] == "active"
     summary = client.get("/api/crm/business/accounting/summary",headers=headers)
     assert summary.status_code == 200
-    assert summary.json()["sales"]["sale_count"] == 3
-    assert summary.json()["sales"]["received"] == 300000
-    assert summary.json()["sales"]["receivable"] == 0
+    assert summary.json()["sales"][0]["sale_count"] == 3
+    assert summary.json()["sales"][0]["received"] == 300000
+    assert summary.json()["sales"][0]["receivable"] == 0
     assert summary.json()["reseller_wallet_balances"][0]["currency"] == "IRR"
     assert client.get("/api/crm/business/accounting/ledger",headers=headers).status_code == 200
     ranged = client.get("/api/crm/business/accounting/summary?start_date=2000-01-01&end_date=2099-12-31",headers=headers)
     assert ranged.status_code == 200
-    assert ranged.json()["sales"]["sale_count"] == 3
+    assert ranged.json()["sales"][0]["sale_count"] == 3
     assert client.get("/api/crm/business/accounting/summary?start_date=2099-01-01&end_date=2000-01-01",headers=headers).status_code == 422
     by_plan = client.get("/api/crm/business/reports/sales-by-plan",headers=headers)
     assert by_plan.status_code == 200
