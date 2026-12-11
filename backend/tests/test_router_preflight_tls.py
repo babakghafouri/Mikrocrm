@@ -71,6 +71,9 @@ def test_real_preflight_tls(case, tmp_path, monkeypatch):
                             pass
             except ssl.SSLError as exc:
                 errors.append(exc)
+            except BrokenPipeError:
+                # The verified TLS client may close before close_notify is exchanged.
+                pass
             except OSError as exc:
                 errors.append(exc)
 
