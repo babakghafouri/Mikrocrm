@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.core import db, require_roles
 from app.router_api import projected, singleton
-from app.routeros import RouterOS
+from app.routeros import RouterOS, record_id
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS crm_router_inventory (
@@ -197,8 +197,7 @@ def create_user(router_id: str, body: UserCreate, actor=Depends(admin)):
 
 @api.patch("/{router_id}/users/{user_id}")
 def update_user(router_id: str, user_id: str, body: UserUpdate, actor=Depends(admin)):
-    if not user_id or len(user_id) > 64 or not all(c.isalnum() or c in "*_.-" for c in user_id):
-        raise HTTPException(422, "Invalid User Manager user ID")
+    _item_id(user_id)
     payload = body.model_dump(exclude_none=True)
     if "password" in payload:
         payload["password"] = body.password.get_secret_value()
@@ -220,8 +219,7 @@ def update_user(router_id: str, user_id: str, body: UserUpdate, actor=Depends(ad
 
 @api.delete("/{router_id}/users/{user_id}")
 def delete_user(router_id: str, user_id: str, actor=Depends(admin)):
-    if not user_id or len(user_id) > 64 or not all(c.isalnum() or c in "*_.-" for c in user_id):
-        raise HTTPException(422, "Invalid User Manager user ID")
+    _item_id(user_id)
     row = get_inventory_row(router_id)
     try:
         with router_client(row) as client:
@@ -283,9 +281,10 @@ class ProfileAssign(BaseModel):
     profile: str = Field(min_length=1, max_length=128)
 
 def _item_id(value):
-    if not value or len(value) > 64 or not all(c.isalnum() or c in "*_.-" for c in value):
-        raise HTTPException(422, "Invalid RouterOS record ID")
-    return value
+    try:
+        return record_id(value)
+    except ValueError:
+        raise HTTPException(422, "Invalid RouterOS record ID") from None
 
 def _call(router_id, operation):
     row = get_inventory_row(router_id)
@@ -294,6 +293,15 @@ def _call(router_id, operation):
             return operation(client)
     except (httpx.HTTPError, ValueError) as exc:
         user_manager_error(exc)
+
+def _profile_action(client, operation):
+    settings = singleton(client.settings(), ("enabled", "use-profiles"))
+    if not is_yes(settings.get("enabled")):
+        raise HTTPException(409, "User Manager is disabled on the router")
+    if not is_yes(settings.get("use-profiles")):
+        raise HTTPException(409, "Enable User Manager use-profiles before assigning or activating profiles")
+    return operation(client)
+
 
 def _payload(model):
     return {key.replace("_", "-"): value for key, value in model.model_dump(exclude_none=True).items()}
@@ -385,7 +393,7 @@ def list_user_profiles(router_id: str, username: str | None = None):
 def assign_profile(router_id: str, username: str, body: ProfileAssign, actor=Depends(admin)):
     if not username or len(username) > 128:
         raise HTTPException(422, "Invalid username")
-    result = _call(router_id, lambda c: c.assign_profile(username, body.profile))
+    result = _call(router_id, lambda c: _profile_action(c, lambda client: client.assign_profile(username, body.profile)))
     with db() as conn:
         audit(conn, router_id, actor["username"], "profile_assign")
     return {"assigned": True, "assignment": result if isinstance(result, dict) else {"user": username, "profile": body.profile}}
@@ -393,7 +401,7 @@ def assign_profile(router_id: str, username: str, body: ProfileAssign, actor=Dep
 @api.post("/{router_id}/user-profiles/{assignment_id}/activate")
 def activate_profile_assignment(router_id: str, assignment_id: str, actor=Depends(admin)):
     _item_id(assignment_id)
-    _call(router_id, lambda client: client.activate_user_profile(assignment_id))
+    _call(router_id, lambda c: _profile_action(c, lambda client: client.activate_user_profile(assignment_id)))
     try:
         with db() as conn:
             audit(conn, router_id, actor["username"], "profile_activate")
