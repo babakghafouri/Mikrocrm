@@ -513,14 +513,14 @@ def list_sales(actor=Depends(require_roles("admin","manager","sales","reseller")
         if actor["role"] == "reseller":
             reseller = _reseller_for_actor(actor)
             return conn.execute(
-                """SELECT s.id,s.customer_id,s.plan_id,s.amount,s.paid,s.status,s.created_at,
+                """SELECT s.id,s.customer_id,s.plan_id,s.amount,s.paid,s.status,s.last_error,s.created_at,
                           s.router_username,COALESCE(s.plan_name,p.name) AS plan_name,s.currency
                    FROM crm_sales s JOIN crm_plans p ON p.id=s.plan_id
                    WHERE s.reseller_id=%s ORDER BY s.id DESC LIMIT 500""",
                 (reseller["id"],),
             ).fetchall()
         return conn.execute(
-            """SELECT s.id,s.customer_id,s.plan_id,s.amount,s.paid,s.status,s.created_at,
+            """SELECT s.id,s.customer_id,s.plan_id,s.amount,s.paid,s.status,s.last_error,s.created_at,
                       s.router_username,COALESCE(s.plan_name,p.name) AS plan_name,s.currency,r.name AS reseller_name
                FROM crm_sales s JOIN crm_plans p ON p.id=s.plan_id
                LEFT JOIN crm_resellers r ON r.id=s.reseller_id
