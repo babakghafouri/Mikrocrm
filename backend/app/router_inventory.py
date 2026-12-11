@@ -103,6 +103,106 @@ def encrypted(body, old=None):
         raise HTTPException(422, "Invalid password length")
     return cipher().encrypt(secret.encode()).decode()
 
+
+class UserCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.@-]+$")
+    password: SecretStr
+    customer: str = Field(default="admin", min_length=1, max_length=128)
+    shared_users: int = Field(default=1, ge=1, le=1000)
+    comment: str = Field(default="", max_length=255)
+
+class UserUpdate(BaseModel):
+    password: SecretStr | None = None
+    disabled: bool | None = None
+    shared_users: int | None = Field(default=None, ge=1, le=1000)
+    comment: str | None = Field(default=None, max_length=255)
+
+def router_client(row):
+    try:
+        password = cipher().decrypt(row["encrypted_password"].encode()).decode()
+    except InvalidToken:
+        raise HTTPException(503, "Router credentials cannot be decrypted") from None
+    return RouterOS(target(row["host"], row["port"]), row["username"], password,
+                    verify=context(row["ca_pem"]))
+
+def get_inventory_row(router_id):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM crm_router_inventory WHERE id=%s", (router_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Router not found")
+    if row["service_role"] == "nas":
+        raise HTTPException(409, "User Manager is not enabled for this router")
+    return row
+
+def user_manager_error(exc):
+    if isinstance(exc, httpx.HTTPStatusError):
+        if exc.response.status_code in (401, 403):
+            raise HTTPException(502, "Router authentication or permissions failed") from None
+        if exc.response.status_code == 404:
+            raise HTTPException(409, "User Manager endpoint is unavailable") from None
+    if isinstance(exc, httpx.TimeoutException):
+        raise HTTPException(504, "Router connection timed out") from None
+    raise HTTPException(502, "User Manager operation failed") from None
+
+@api.get("/{router_id}/users")
+def list_users(router_id: str):
+    row = get_inventory_row(router_id)
+    try:
+        with router_client(row) as client:
+            return projected(client.users(), (".id", "name", "disabled"))
+    except (httpx.HTTPError, ValueError) as exc:
+        user_manager_error(exc)
+
+@api.post("/{router_id}/users", status_code=201)
+def create_user(router_id: str, body: UserCreate, actor=Depends(admin)):
+    row = get_inventory_row(router_id)
+    payload = {"name": body.name, "password": body.password.get_secret_value(),
+               "customer": body.customer, "shared-users": body.shared_users,
+               "comment": body.comment}
+    try:
+        with router_client(row) as client:
+            client.create_user(payload)
+        with db() as conn:
+            audit(conn, router_id, actor["username"], "user_create")
+        return {"created": True, "name": body.name}
+    except (httpx.HTTPError, ValueError) as exc:
+        user_manager_error(exc)
+
+@api.patch("/{router_id}/users/{user_id}")
+def update_user(router_id: str, user_id: str, body: UserUpdate, actor=Depends(admin)):
+    if not user_id or len(user_id) > 64 or not all(c.isalnum() or c in "*_.-" for c in user_id):
+        raise HTTPException(422, "Invalid User Manager user ID")
+    payload = body.model_dump(exclude_none=True)
+    if "password" in payload:
+        payload["password"] = body.password.get_secret_value()
+    if not payload:
+        raise HTTPException(422, "No user changes supplied")
+    if "shared_users" in payload:
+        payload["shared-users"] = payload.pop("shared_users")
+    row = get_inventory_row(router_id)
+    try:
+        with router_client(row) as client:
+            client.update_user(user_id, payload)
+        with db() as conn:
+            audit(conn, router_id, actor["username"], "user_update")
+        return {"updated": True}
+    except (httpx.HTTPError, ValueError) as exc:
+        user_manager_error(exc)
+
+@api.delete("/{router_id}/users/{user_id}")
+def delete_user(router_id: str, user_id: str, actor=Depends(admin)):
+    if not user_id or len(user_id) > 64 or not all(c.isalnum() or c in "*_.-" for c in user_id):
+        raise HTTPException(422, "Invalid User Manager user ID")
+    row = get_inventory_row(router_id)
+    try:
+        with router_client(row) as client:
+            client.delete_user(user_id)
+        with db() as conn:
+            audit(conn, router_id, actor["username"], "user_delete")
+        return {"deleted": True}
+    except (httpx.HTTPError, ValueError) as exc:
+        user_manager_error(exc)
+
 class PreflightInput(BaseModel):
     host: str = Field(min_length=1, max_length=45)
     port: int = Field(default=443, ge=1, le=65535)
