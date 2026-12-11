@@ -4,7 +4,7 @@ import './style.css';
 
 type Router = {id:string;label:string;host:string;port:number;service_role:string;username:string};
 type Form = Omit<Router,'id'> & {password:string;ca_pem:string};
-type Snapshot = {identity:{name:string};resource:{version:string};user_manager?:{enabled:string;'use-profiles':string};users?:Record<string,string>[];profiles?:Record<string,string>[]};
+type Snapshot = {identity:{name:string};resource:{version:string};user_manager?:{enabled:string;'use-profiles':string};users?:Record<string,string>[];profiles?:Record<string,string>[];sessions?:Record<string,string>[]};
 type Profile = {'.id':string;name:string;'name-for-users'?:string;comment?:string;validity?:string;'starts-when'?:string};
 type Limitation = {'.id':string;name:string;comment?:string;'download-limit'?:string;'upload-limit'?:string;'transfer-limit'?:string;'uptime-limit'?:string};
 type ProfileLink = {'.id':string;profile:string;limitation:string;weekdays?:string};
@@ -343,7 +343,9 @@ function App(){
  {rows.map(r=><div key={r.id}><h3>{r.label}</h3><span>{checks[r.id]?'آخرین تست این نشست: موفق':'وضعیت اتصال: تأیید نشده در این نشست'}</span><p dir="ltr">{r.host}:{r.port} · {r.service_role}</p><button disabled={busy} onClick={()=>test(r)}>تست اتصال</button> <button disabled={busy} onClick={()=>begin(r)}>ویرایش</button> <button disabled={busy} onClick={()=>remove(r)}>حذف</button></div>)}</article>
  {snapshot&&<article><h2>نتیجه تست: {tested}</h2><p>نام روتر: {snapshot.identity.name} · نسخه: {snapshot.resource.version}</p><p>User Manager: {snapshot.user_manager?.enabled||'نامشخص'} · استفاده از پروفایل‌ها: {snapshot.user_manager?.['use-profiles']||'نامشخص'}</p>
  {snapshot.users&&<><h3>کاربران User Manager ({snapshot.users.length})</h3><ul>{snapshot.users.map((u,i)=><li key={String(u['.id']??i)}>{u.name} — {String(u.disabled)==='true'?'غیرفعال':'فعال'} <button type="button" disabled={busy} onClick={()=>run(async()=>{await api(base+'/'+testedId+'/users/'+encodeURIComponent(String(u['.id'])),token,'PATCH',{disabled:String(u.disabled)!=='true'});const r=rows.find(x=>x.id===testedId);if(r)await test(r);setNotice('وضعیت کاربر تغییر کرد.')})}>{String(u.disabled)==='true'?'فعال‌سازی':'غیرفعال‌سازی'}</button> <button type="button" disabled={busy} onClick={()=>{if(window.confirm('این کاربر از User Manager حذف شود؟'))run(async()=>{await api(base+'/'+testedId+'/users/'+encodeURIComponent(String(u['.id'])),token,'DELETE');const r=rows.find(x=>x.id===testedId);if(r)await test(r);setNotice('کاربر حذف شد.')})}}>حذف</button></li>)}</ul><form onSubmit={createUser}><label>نام کاربری جدید<input required maxLength={128} value={newUserName} onChange={e=>setNewUserName(e.target.value)}/></label><label>رمز عبور<input required type="password" autoComplete="new-password" value={newUserPassword} onChange={e=>setNewUserPassword(e.target.value)}/></label><label>گروه کاربر<input required value={newUserGroup} onChange={e=>setNewUserGroup(e.target.value)}/></label><button disabled={busy}>ایجاد کاربر در User Manager</button></form></>}
- {snapshot.profiles&&<><h3>پروفایل‌ها ({snapshot.profiles.length})</h3><ul>{snapshot.profiles.map((p,i)=><li key={i}>{p.name} — {p.validity}</li>)}</ul></>}</article>}
+ {snapshot.profiles&&<><h3>پروفایل‌ها ({snapshot.profiles.length})</h3><ul>{snapshot.profiles.map((p,i)=><li key={i}>{p.name} — {p.validity}</li>)}</ul></>}
+ {snapshot.sessions&&<><h3>نشست‌های ثبت‌شده ({snapshot.sessions.length})</h3><ul>{snapshot.sessions.map((session,i)=><li key={String(session['.id']??i)}>{session.user} · {session.active==='yes'?'فعال':'پایان‌یافته'} · دانلود {Number(session.download||0).toLocaleString()} بایت · آپلود {Number(session.upload||0).toLocaleString()} بایت · {session.uptime||'—'}</li>)}</ul></>}
+ </article>}
  </>}
  </section></main>;
 }
