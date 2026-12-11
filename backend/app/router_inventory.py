@@ -93,6 +93,9 @@ def context(ca_pem):
 def audit(conn, router_id, actor, action):
     conn.execute("INSERT INTO crm_router_audit(router_id,actor,action) VALUES (%s,%s,%s)", (router_id,actor,action))
 
+def is_yes(value):
+    return str(value).strip().lower() in ("yes","true","1")
+
 def encrypted(body, old=None):
     if body.password is None:
         if old is not None:
@@ -162,6 +165,11 @@ def create_user(router_id: str, body: UserCreate, actor=Depends(admin)):
                "comment": body.comment}
     try:
         with router_client(row) as client:
+            settings = client.settings()
+            if isinstance(settings,list) and settings:
+                settings = settings[0]
+            if not isinstance(settings,dict) or not is_yes(settings.get("enabled")):
+                raise HTTPException(409, "User Manager is disabled on the router")
             client.create_user(payload)
         with db() as conn:
             audit(conn, router_id, actor["username"], "user_create")
