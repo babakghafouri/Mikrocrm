@@ -135,6 +135,7 @@ def test_profile_limitation_and_assignment_routes(configured, monkeypatch):
         def delete_limitation(self, item_id): calls.append(("limitation_delete",item_id))
         def create_profile_limitation(self, payload): calls.append(("profile_limitation",payload)); return {}
         def delete_profile_limitation(self, item_id): calls.append(("profile_limitation_delete",item_id))
+        def activate_user_profile(self, item_id): calls.append(("activate",item_id))
         def assign_profile(self, username, profile): calls.append(("assign",username,profile)); return {}
         def delete_user_profile(self, item_id): calls.append(("unassign",item_id))
     fake = FakeRouter()
@@ -156,6 +157,8 @@ def test_profile_limitation_and_assignment_routes(configured, monkeypatch):
     assert calls[-1][1]["from-time"] == "00:00:00"
     assert client.post(base+"/users/demo/profiles",headers=headers,json={"profile":"monthly"}).status_code == 201
     assert calls[-1] == ("assign","demo","monthly")
+    assert client.post(base+"/user-profiles/%2Aup1/activate",headers=headers).status_code == 200
+    assert calls[-1] == ("activate","*up1")
     assert client.delete(base+"/user-profiles/%2Aup1",headers=headers).status_code == 200
     assert client.post(base+"/profiles",headers=headers,json={"name":"bad/name"}).status_code == 422
     assert client.post(base+"/users/demo/profiles",json={"profile":"monthly"}).status_code == 401
@@ -182,6 +185,7 @@ def test_routeros_user_manager_methods_use_rest_verbs():
         client.create_limitation({"name":"monthly-cap","download-limit":1024})
         client.create_profile_limitation({"profile":"monthly","limitation":"monthly-cap"})
         client.assign_profile("demo","monthly")
+        client.activate_user_profile("*1")
         client.delete_user_profile("*1")
         assert client.sessions() == []
     assert ("GET","/rest/user-manager") in requests
@@ -191,4 +195,5 @@ def test_routeros_user_manager_methods_use_rest_verbs():
     assert ("PUT","/rest/user-manager/limitation") in requests
     assert ("PUT","/rest/user-manager/profile-limitation") in requests
     assert ("PUT","/rest/user-manager/user-profile") in requests
+    assert ("POST","/rest/user-manager/user-profile/activate-user-profile") in requests
     assert ("DELETE","/rest/user-manager/user-profile/*1") in requests
