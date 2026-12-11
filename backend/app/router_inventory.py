@@ -377,6 +377,19 @@ def assign_profile(router_id: str, username: str, body: ProfileAssign, actor=Dep
         audit(conn, router_id, actor["username"], "profile_assign")
     return {"assigned": True, "assignment": result if isinstance(result, dict) else {"user": username, "profile": body.profile}}
 
+@api.post("/{router_id}/user-profiles/{assignment_id}/activate")
+def activate_profile_assignment(router_id: str, assignment_id: str, actor=Depends(admin)):
+    _item_id(assignment_id)
+    row = get_inventory_row(router_id)
+    try:
+        with router_client(row) as client:
+            client.activate_user_profile(assignment_id)
+        with db() as conn:
+            audit(conn, router_id, actor["username"], "profile_activate")
+        return {"activated": True}
+    except (httpx.HTTPError, ValueError) as exc:
+        user_manager_error(exc)
+
 @api.delete("/{router_id}/user-profiles/{assignment_id}")
 def remove_profile_assignment(router_id: str, assignment_id: str, actor=Depends(admin)):
     _item_id(assignment_id)
