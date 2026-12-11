@@ -250,6 +250,9 @@ def create_plan_user(plan_id: int, body: RouterUserCreate, actor=Depends(require
                 raise HTTPException(409, "User Manager is disabled on the router")
             if not _yes(settings.get("use-profiles")):
                 raise HTTPException(409, "User Manager profile mode is disabled on the router")
+            profiles = client.profiles()
+            if not isinstance(profiles,list) or not any(isinstance(profile,dict) and profile.get("name")==plan["profile"] for profile in profiles):
+                raise HTTPException(409, "The selected User Manager profile no longer exists on the router")
             users = client.users()
             if any(isinstance(user,dict) and user.get("name")==body.name for user in users):
                 raise HTTPException(409, "User Manager username already exists on this router")
