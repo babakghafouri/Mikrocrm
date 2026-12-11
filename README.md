@@ -20,7 +20,7 @@ MikroCRM is a RouterOS 7 User Manager CRM and reseller workspace. It uses the Mi
 3. Set `CRM_ROUTER_ALLOWED_CIDRS` to only the router management subnets that the backend is permitted to reach. Do not use `0.0.0.0/0`.
 4. Ensure the router has HTTPS enabled with a trusted certificate and a dedicated RouterOS API user with only the required API/read/write policies. Do not use the full-privilege admin account.
 5. Run `docker compose up -d --build`. The frontend binds to `127.0.0.1:8080`; publish it through the aaPanel reverse proxy with HTTPS.
-6. Create the first admin account using the bootstrap username/password. After first login, rotate the bootstrap password and clear the bootstrap environment values once the admin account exists.
+6. Create the first admin account using the bootstrap username/password. After first login, change the password in Settings → Account Security, then clear the bootstrap environment values once the admin account exists.
 
 The router encryption key is essential. If it is lost, stored router passwords cannot be decrypted. Back it up securely, separately from the database backup.
 
