@@ -148,6 +148,15 @@ def user_manager_error(exc):
         raise HTTPException(504, "Router connection timed out") from None
     raise HTTPException(502, "User Manager operation failed") from None
 
+@api.get("/{router_id}/users/{username}/monitor")
+def monitor_user(router_id: str, username: str):
+    if not username or len(username) > 128 or not all(c.isalnum() or c in "_.@-" for c in username):
+        raise HTTPException(422, "Invalid User Manager username")
+    data = _call(router_id, lambda client: client.monitor_user(username))
+    if isinstance(data,dict):
+        data = [data]
+    return projected(data, ("name","total-uptime","total-download","total-upload","active-sessions","actual-profile"))
+
 @api.get("/{router_id}/sessions")
 def list_sessions(router_id: str):
     row = get_inventory_row(router_id)
