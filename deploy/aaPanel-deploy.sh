@@ -33,7 +33,10 @@ rollback() {
 }
 
 echo "==> Validating Compose configuration"
-docker compose config -q
+if ! docker compose config -q; then
+  rollback
+  exit 1
+fi
 
 echo "==> Building and starting MikroCRM"
 if ! docker compose up -d --build --remove-orphans; then
