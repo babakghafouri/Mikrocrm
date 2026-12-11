@@ -54,6 +54,10 @@ class RouterOS:
         self._delete("user-manager/profile-limitation/" + str(link_id))
     def sessions(self):
         return self._get("user-manager/session", {".proplist": ".id,user,started,ended,active,download,upload,uptime,calling-station-id,nas-ip-address,status"})
+    def monitor_user(self, username):
+        response = self.client.post("user-manager/user/monitor", json={"numbers": str(username), "once": ""})
+        response.raise_for_status()
+        return response.json() if response.content else []
     def user_profiles(self, username=None):
         params = {".proplist": ".id,user,profile,end-time,state"}
         if username:
