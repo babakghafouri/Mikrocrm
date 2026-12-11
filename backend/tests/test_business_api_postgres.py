@@ -78,6 +78,9 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert subscriptions.status_code == 200
     assert len(subscriptions.json()) == 1
     assert subscriptions.json()[0]["assignment_id"] == "*up1"
+    synced = client.post("/api/crm/business/subscriptions/"+str(subscriptions.json()[0]["id"])+"/sync",headers=headers)
+    assert synced.status_code == 200
+    assert synced.json()["state"] == "running"
 
     reseller = client.post("/api/crm/business/resellers",headers=headers,json={
         "username":"agent01","password":"very-strong-password-123",
