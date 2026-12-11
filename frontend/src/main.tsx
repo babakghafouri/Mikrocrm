@@ -285,7 +285,7 @@ function App(){
  <label>مبلغ شارژ<input type="number" min="1" required value={creditDraft.amount} onChange={e=>setCreditDraft(v=>({...v,amount:Number(e.target.value)}))}/></label>
  <label>شرح<input value={creditDraft.description} onChange={e=>setCreditDraft(v=>({...v,description:e.target.value}))}/></label>
  <button disabled={busy||!creditDraft.reseller_id}>ثبت شارژ</button></form></article>}
- <article><h2>{role==='reseller'?'حساب و دفتر اعتبار من':'نمایندگان ('+resellers.length+')'}</h2>{resellers.map(r=><div key={r.id}><b>{r.name} — {r.username}</b><p>اعتبار: {Number(r.balance).toLocaleString()} · کمیسیون: {(r.commission_bps/100).toFixed(2)}٪ · {r.is_active?'فعال':'غیرفعال'}</p><button disabled={busy} onClick={()=>showResellerLedger(r.id)}>دفتر حساب</button></div>)}
+ <article><h2>{role==='reseller'?'حساب و دفتر اعتبار من':'نمایندگان ('+resellers.length+')'}</h2>{resellers.map(r=><div key={r.id}><b>{r.name} — {r.username}</b><p>اعتبار: {Number(r.balance).toLocaleString()} · کمیسیون: {(r.commission_bps/100).toFixed(2)}٪ · {r.is_active?'فعال':'غیرفعال'}</p><button disabled={busy} onClick={()=>showResellerLedger(r.id)}>دفتر حساب</button>{role!=='reseller'&&<button disabled={busy} onClick={()=>run(async()=>{await api('/api/crm/business/resellers/'+r.id+'/active?is_active='+String(!r.is_active),token,'PATCH');setResellers(await api<Reseller[]>('/api/crm/business/resellers',token));setNotice('وضعیت حساب نماینده تغییر کرد.')})}>{r.is_active?'غیرفعال‌سازی':'فعال‌سازی'}</button>}</div>)}
  <h3>گردش حساب انتخاب‌شده</h3>{selectedLedger.map(l=><div key={l.id}><b>{l.entry_type||l.kind}</b><p>{l.delta.toLocaleString()} · {l.description||l.detail||''} · {l.created_at}</p></div>)}
  </article>
  </>:page==='accounting'?<>
