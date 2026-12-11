@@ -26,7 +26,7 @@ The router encryption key is essential. If it is lost, stored router passwords c
 
 ## RouterOS notes
 
-- The router must be RouterOS 7 with the User Manager package installed. In RouterOS, enable User Manager and profile mode (`/user-manager set enabled=yes use-profiles=yes`) before creating CRM plans or provisioning sales. MikroCRM checks these settings and refuses provisioning if they are off.
+- The router must be RouterOS 7 with the User Manager package installed. User Manager is a separate RouterOS package and the RouterOS license level limits concurrent sessions; verify package architecture, free storage and license capacity before onboarding a reseller. In RouterOS, enable User Manager and profile mode (`/user-manager set enabled=yes use-profiles=yes`) before creating CRM plans or provisioning sales. MikroCRM checks these settings and refuses provisioning if they are off.
 - Configure the router's NAS/RADIUS client and the relevant service-specific RADIUS settings separately. Enable RADIUS accounting and interim updates if you need session statistics and automatic enforcement/disconnection when usage limits are reached. MikroCRM does not silently rewrite the router's RADIUS/NAS configuration.
 - The API user must be allowed to read/write the User Manager resources used by the app. Use a dedicated account with the minimum required policies.
 - User Manager profile validity and limitation properties are configured on the router. A CRM plan references an existing profile; it does not invent or silently change the router's RADIUS settings.
