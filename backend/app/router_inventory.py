@@ -231,6 +231,7 @@ class ProfileCreate(BaseModel):
     override_shared_users: str = Field(default="off", pattern=r"^(off|unlimited|[1-9][0-9]{0,3})$")
 
 class ProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_. -]+$")
     name_for_users: str | None = Field(default=None, max_length=128)
     comment: str | None = Field(default=None, max_length=255)
     starts_when: str | None = Field(default=None, pattern=r"^(assigned|first-auth)$")
@@ -249,6 +250,7 @@ class LimitationCreate(BaseModel):
     reset_counters_interval: str = Field(default="disabled", pattern=r"^(hourly|daily|weekly|monthly|disabled)$")
 
 class LimitationUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_. -]+$")
     comment: str | None = Field(default=None, max_length=255)
     download_limit: int | None = Field(default=None, ge=0, le=10**15)
     upload_limit: int | None = Field(default=None, ge=0, le=10**15)
