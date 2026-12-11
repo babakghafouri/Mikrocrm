@@ -1,4 +1,4 @@
-"""Web-managed router inventory. All upstream operations are read-only."""
+"""Web-managed RouterOS inventory and controlled User Manager operations."""
 import ipaddress
 import os
 import ssl
@@ -107,7 +107,7 @@ def encrypted(body, old=None):
 class UserCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.@-]+$")
     password: SecretStr
-    customer: str = Field(default="admin", min_length=1, max_length=128)
+    group: str = Field(default="default", min_length=1, max_length=128)
     shared_users: int = Field(default=1, ge=1, le=1000)
     comment: str = Field(default="", max_length=255)
 
@@ -157,7 +157,7 @@ def list_users(router_id: str):
 def create_user(router_id: str, body: UserCreate, actor=Depends(admin)):
     row = get_inventory_row(router_id)
     payload = {"name": body.name, "password": body.password.get_secret_value(),
-               "customer": body.customer, "shared-users": body.shared_users,
+               "group": body.group, "shared-users": body.shared_users,
                "comment": body.comment}
     try:
         with router_client(row) as client:
