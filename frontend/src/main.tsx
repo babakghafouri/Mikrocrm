@@ -287,7 +287,7 @@ function App(){
  </>:page==='accounting'?<>
  <article><h2>خلاصه مالی</h2>{accounting?<div className="metric-grid"><article className="metric-card"><span>تعداد فروش</span><strong>{accounting.sales.sale_count}</strong></article><article className="metric-card"><span>مبلغ فاکتورها</span><strong>{Number(accounting.sales.invoiced).toLocaleString()}</strong></article><article className="metric-card"><span>دریافتی</span><strong>{Number(accounting.sales.received).toLocaleString()}</strong></article><article className="metric-card"><span>مانده مطالبات</span><strong>{Number(accounting.sales.receivable).toLocaleString()}</strong></article></div>:<p>در حال دریافت اطلاعات حسابداری...</p>}</article>
  <article><h2>دفتر کل و گردش مالی</h2>{accountingLedger.map(l=><div key={l.kind+'-'+l.id}><b>{l.kind} · {l.detail}</b><p>{Number(l.delta).toLocaleString()} · {l.actor} · {l.created_at} · فروش #{l.sale_id||'—'}</p></div>)}</article>
- </>::page==='profiles'?<>
+ </>:page==='profiles'?<>
  <article><h2>انتخاب روتر</h2><label>روتر User Manager<select value={selectedRouterId} onChange={e=>setSelectedRouterId(e.target.value)}><option value="">انتخاب روتر</option>{rows.filter(r=>r.service_role!=='nas').map(r=><option key={r.id} value={r.id}>{r.label} — {r.host}</option>)}</select></label></article>
  {selectedRouterId&&<>
  <article><h2>ساخت پروفایل سرویس</h2><form onSubmit={createProfile}>
