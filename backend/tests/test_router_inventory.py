@@ -68,3 +68,44 @@ def test_preflight_guards(configured, monkeypatch):
     assert not calls
     assert client.post(path, headers=headers, json={"host":"192.168.171.1"}).status_code == 504
     assert calls == [(("192.168.171.1",443),)]
+
+
+def test_user_manager_crud_routes(configured, monkeypatch):
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer " + "a"*32}
+    calls = []
+    class FakeRouter:
+        def __init__(self, *args, **kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def users(self): return [{".id": "*1", "name": "demo", "disabled": False, "password": "never-return"}]
+        def create_user(self, payload):
+            calls.append(("create", payload))
+        def update_user(self, user_id, payload):
+            calls.append(("update", user_id, payload))
+        def delete_user(self, user_id):
+            calls.append(("delete", user_id))
+    monkeypatch.setattr(inv, "router_client", lambda row: FakeRouter())
+    monkeypatch.setattr(inv, "get_inventory_row", lambda router_id: {
+        "host": "192.168.171.1", "port": 443, "username": "reader",
+        "encrypted_password": inv.cipher().encrypt(b"private").decode(),
+        "ca_pem": "", "service_role": "both"
+    })
+    base = "/api/crm/router-inventory/lab/users"
+    assert client.get(base, headers=headers).json() == [
+        {".id": "*1", "name": "demo", "disabled": False}
+    ]
+    created = client.post(base, headers=headers, json={
+        "name": "new_user", "password": "user-secret", "customer": "admin"
+    })
+    assert created.status_code == 201
+    assert "user-secret" not in created.text
+    assert calls[0][0] == "create"
+    assert calls[0][1]["password"] == "user-secret"
+    updated = client.patch(base + "/%2A1", headers=headers, json={"disabled": True})
+    assert updated.status_code == 200
+    assert calls[1] == ("update", "*1", {"disabled": True})
+    deleted = client.delete(base + "/%2A1", headers=headers)
+    assert deleted.status_code == 200
+    assert calls[2] == ("delete", "*1")
+    assert client.post(base, json={"name": "x", "password": "x"}).status_code == 401
