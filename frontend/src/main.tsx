@@ -265,7 +265,7 @@ function App(){
  <h3>کاتالوگ پلن‌ها</h3>{businessPlans.map(p=><div key={p.id}><b>{p.name}</b><p>{p.profile} · {p.duration_days} روز · {p.price.toLocaleString()} {p.currency} · {p.is_active?'فعال':'غیرفعال'}</p></div>)}
  </article>}
  <article><h2>ایجاد حساب مشترک در User Manager</h2><p>با انتخاب پلن، حساب روی روتر متصل به همان پلن ساخته می‌شود. رمز عبور در CRM نگهداری نمی‌شود.</p><form onSubmit={createPlanUser}>
- <label>پلن و روتر مقصد<select required value={userCreatePlanId||''} onChange={e=>setUserCreatePlanId(Number(e.target.value))}><option value="">انتخاب پلن</option>{businessPlans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name} · {p.profile} · {p.currency}</option>)}</select></label>
+ <label>پلن و روتر مقصد<select required value={userCreatePlanId||''} onChange={e=>setUserCreatePlanId(Number(e.target.value))}><option value="">انتخاب پلن</option>{businessPlans.filter(p=>p.is_active&&(role!=='reseller'||p.currency===resellers[0]?.wallet_currency)).map(p=><option key={p.id} value={p.id}>{p.name} · {p.profile} · {p.currency}</option>)}</select></label>
  <label>نام کاربری<input required maxLength={128} value={userCreateDraft.name} onChange={e=>setUserCreateDraft(v=>({...v,name:e.target.value}))}/></label>
  <label>رمز عبور اولیه<input required type="password" autoComplete="new-password" value={userCreateDraft.password} onChange={e=>setUserCreateDraft(v=>({...v,password:e.target.value}))}/></label>
  <label>گروه User Manager<input required value={userCreateDraft.group} onChange={e=>setUserCreateDraft(v=>({...v,group:e.target.value}))}/></label>
@@ -273,7 +273,7 @@ function App(){
  <button disabled={busy||!userCreatePlanId}>ساخت کاربر و آماده‌سازی فروش</button></form></article>
  <article><h2>ثبت فروش و فعال‌سازی اشتراک</h2><form onSubmit={createSale}>
  <label>مشترک<select required value={saleDraft.customer_id||''} onChange={e=>setSaleDraft(v=>({...v,customer_id:Number(e.target.value)}))}><option value="">انتخاب مشترک</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
- <label>پلن<select required value={saleDraft.plan_id||''} onChange={e=>setSaleDraft(v=>({...v,plan_id:Number(e.target.value)}))}><option value="">انتخاب پلن</option>{businessPlans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name} — {p.price.toLocaleString()} {p.currency}</option>)}</select></label>
+ <label>پلن<select required value={saleDraft.plan_id||''} onChange={e=>setSaleDraft(v=>({...v,plan_id:Number(e.target.value)}))}><option value="">انتخاب پلن</option>{businessPlans.filter(p=>p.is_active&&(role!=='reseller'||p.currency===resellers[0]?.wallet_currency)).map(p=><option key={p.id} value={p.id}>{p.name} — {p.price.toLocaleString()} {p.currency}</option>)}</select></label>
  <label>نام کاربری User Manager<input required value={saleDraft.router_username} onChange={e=>setSaleDraft(v=>({...v,router_username:e.target.value}))}/></label>
  <label>مبلغ دریافتی اولیه<input type="number" min="0" required value={saleDraft.paid} onChange={e=>setSaleDraft(v=>({...v,paid:Number(e.target.value)}))}/></label>
  <button disabled={busy||!customers.length||!businessPlans.length}>ثبت فروش</button></form>
