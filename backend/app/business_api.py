@@ -663,8 +663,8 @@ def accounting_summary(start_date: date | None = None, end_date: date | None = N
                       COALESCE(sum(s.paid),0) AS received,COALESCE(sum(s.amount-s.paid),0) AS receivable
                FROM crm_sales s JOIN crm_plans p ON p.id=s.plan_id
                WHERE s.status <> 'cancelled'
-                 AND (%s IS NULL OR s.created_at::date >= %s)
-                 AND (%s IS NULL OR s.created_at::date <= %s)
+                 AND (%s::date IS NULL OR s.created_at::date >= %s::date)
+                 AND (%s::date IS NULL OR s.created_at::date <= %s::date)
                GROUP BY p.currency ORDER BY p.currency""",
             (start_date,start_date,end_date,end_date),
         ).fetchall()
@@ -672,8 +672,8 @@ def accounting_summary(start_date: date | None = None, end_date: date | None = N
             """SELECT pl.currency,count(*) AS payment_count,COALESCE(sum(pm.amount),0) AS total
                FROM crm_payments pm JOIN crm_sales s ON s.id=pm.sale_id
                JOIN crm_plans pl ON pl.id=s.plan_id
-               WHERE (%s IS NULL OR pm.created_at::date >= %s)
-                 AND (%s IS NULL OR pm.created_at::date <= %s)
+               WHERE (%s::date IS NULL OR pm.created_at::date >= %s::date)
+                 AND (%s::date IS NULL OR pm.created_at::date <= %s::date)
                GROUP BY pl.currency ORDER BY pl.currency""",
             (start_date,start_date,end_date,end_date),
         ).fetchall()
@@ -687,8 +687,8 @@ def accounting_summary(start_date: date | None = None, end_date: date | None = N
             """SELECT r.wallet_currency AS currency,COALESCE(sum(l.delta),0) AS total
                FROM crm_reseller_ledger l JOIN crm_resellers r ON r.id=l.reseller_id
                WHERE l.entry_type='commission'
-                 AND (%s IS NULL OR l.created_at::date >= %s)
-                 AND (%s IS NULL OR l.created_at::date <= %s)
+                 AND (%s::date IS NULL OR l.created_at::date >= %s::date)
+                 AND (%s::date IS NULL OR l.created_at::date <= %s::date)
                GROUP BY r.wallet_currency ORDER BY r.wallet_currency""",
             (start_date,start_date,end_date,end_date),
         ).fetchall()
