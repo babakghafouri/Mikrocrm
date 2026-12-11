@@ -597,6 +597,8 @@ def sync_subscription(subscription_id: int, actor=Depends(require_roles("admin",
         ).fetchone()
     if not sub:
         raise HTTPException(404, "Subscription not found")
+    if sub["state"] == "cancelled":
+        return sub
     if actor["role"] == "reseller" and sub["reseller_id"] != _reseller_for_actor(actor)["id"]:
         raise HTTPException(403, "Cannot sync another reseller's subscription")
     try:
