@@ -148,6 +148,15 @@ def user_manager_error(exc):
         raise HTTPException(504, "Router connection timed out") from None
     raise HTTPException(502, "User Manager operation failed") from None
 
+@api.get("/{router_id}/sessions")
+def list_sessions(router_id: str):
+    row = get_inventory_row(router_id)
+    try:
+        with router_client(row) as client:
+            return projected(client.sessions(), (".id","user","started","ended","active","download","upload","uptime","calling-station-id","nas-ip-address","status"))
+    except (httpx.HTTPError, ValueError) as exc:
+        user_manager_error(exc)
+
 @api.get("/{router_id}/users")
 def list_users(router_id: str):
     row = get_inventory_row(router_id)
@@ -462,6 +471,7 @@ def check(row):
                 result["user_manager"] = singleton(client.settings(),("enabled","use-profiles"))
                 result["users"] = projected(client.users(),(".id","name","disabled"))
                 result["profiles"] = projected(client.profiles(),(".id","name","validity","starts-when"))
+                result["sessions"] = projected(client.sessions(),(".id","user","started","ended","active","download","upload","uptime","calling-station-id","nas-ip-address","status"))
             return result
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
