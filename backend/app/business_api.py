@@ -315,7 +315,9 @@ def reseller_ledger(reseller_id: int, actor=Depends(require_roles("admin","manag
         raise HTTPException(403, "Cannot access another reseller ledger")
     with db() as conn:
         return conn.execute(
-            "SELECT id,delta,entry_type,description,sale_id,created_by,created_at FROM crm_reseller_ledger WHERE reseller_id=%s ORDER BY id DESC LIMIT 500",
+            """SELECT l.id,l.delta,l.entry_type,l.description,l.sale_id,l.created_by,l.created_at,r.wallet_currency AS currency
+               FROM crm_reseller_ledger l JOIN crm_resellers r ON r.id=l.reseller_id
+               WHERE l.reseller_id=%s ORDER BY l.id DESC LIMIT 500""",
             (reseller_id,),
         ).fetchall()
 
@@ -655,21 +657,24 @@ def accounting_summary(start_date: date | None = None, end_date: date | None = N
         raise HTTPException(422, "Start date must not be after end date")
     with db() as conn:
         sales = conn.execute(
-            """SELECT count(*) AS sale_count,COALESCE(sum(amount),0) AS invoiced,
-                      COALESCE(sum(paid),0) AS received,COALESCE(sum(amount-paid),0) AS receivable
-               FROM crm_sales
-               WHERE status <> 'cancelled'
-                 AND (%s IS NULL OR created_at::date >= %s)
-                 AND (%s IS NULL OR created_at::date <= %s)""",
+            """SELECT p.currency,count(*) AS sale_count,COALESCE(sum(s.amount),0) AS invoiced,
+                      COALESCE(sum(s.paid),0) AS received,COALESCE(sum(s.amount-s.paid),0) AS receivable
+               FROM crm_sales s JOIN crm_plans p ON p.id=s.plan_id
+               WHERE s.status <> 'cancelled'
+                 AND (%s IS NULL OR s.created_at::date >= %s)
+                 AND (%s IS NULL OR s.created_at::date <= %s)
+               GROUP BY p.currency ORDER BY p.currency""",
             (start_date,start_date,end_date,end_date),
-        ).fetchone()
+        ).fetchall()
         payments = conn.execute(
-            """SELECT count(*) AS payment_count,COALESCE(sum(amount),0) AS total
-               FROM crm_payments
-               WHERE (%s IS NULL OR created_at::date >= %s)
-                 AND (%s IS NULL OR created_at::date <= %s)""",
+            """SELECT pl.currency,count(*) AS payment_count,COALESCE(sum(pm.amount),0) AS total
+               FROM crm_payments pm JOIN crm_sales s ON s.id=pm.sale_id
+               JOIN crm_plans pl ON pl.id=s.plan_id
+               WHERE (%s IS NULL OR pm.created_at::date >= %s)
+                 AND (%s IS NULL OR pm.created_at::date <= %s)
+               GROUP BY pl.currency ORDER BY pl.currency""",
             (start_date,start_date,end_date,end_date),
-        ).fetchone()
+        ).fetchall()
         resellers = conn.execute("SELECT count(*) AS reseller_count FROM crm_resellers").fetchone()
         wallet_balances = conn.execute(
             """SELECT r.wallet_currency AS currency,COALESCE(sum(l.delta),0) AS balance
@@ -677,13 +682,14 @@ def accounting_summary(start_date: date | None = None, end_date: date | None = N
                GROUP BY r.wallet_currency ORDER BY r.wallet_currency"""
         ).fetchall()
         commissions = conn.execute(
-            """SELECT COALESCE(sum(delta),0) AS total
-               FROM crm_reseller_ledger
-               WHERE entry_type='commission'
-                 AND (%s IS NULL OR created_at::date >= %s)
-                 AND (%s IS NULL OR created_at::date <= %s)""",
+            """SELECT r.wallet_currency AS currency,COALESCE(sum(l.delta),0) AS total
+               FROM crm_reseller_ledger l JOIN crm_resellers r ON r.id=l.reseller_id
+               WHERE l.entry_type='commission'
+                 AND (%s IS NULL OR l.created_at::date >= %s)
+                 AND (%s IS NULL OR l.created_at::date <= %s)
+               GROUP BY r.wallet_currency ORDER BY r.wallet_currency""",
             (start_date,start_date,end_date,end_date),
-        ).fetchone()
+        ).fetchall()
         return {"period":{"start_date":start_date,"end_date":end_date},
                 "sales":sales,"payments":payments,"resellers":resellers,
                 "reseller_wallet_balances":wallet_balances,
@@ -695,15 +701,16 @@ def accounting_ledger(start_date: date | None = None, end_date: date | None = No
         raise HTTPException(422, "Start date must not be after end date")
     with db() as conn:
         return conn.execute(
-            """SELECT 'payment' AS kind,p.id,p.amount AS delta,p.method AS detail,
-                      p.reference,p.received_by AS actor,p.created_at,p.sale_id
-               FROM crm_payments p
-               WHERE (%s IS NULL OR p.created_at::date >= %s)
-                 AND (%s IS NULL OR p.created_at::date <= %s)
+            """SELECT 'payment' AS kind,pm.id,pm.amount AS delta,pm.method AS detail,
+                      pm.reference,pm.received_by AS actor,pm.created_at,pm.sale_id,pl.currency
+               FROM crm_payments pm JOIN crm_sales s ON s.id=pm.sale_id
+               JOIN crm_plans pl ON pl.id=s.plan_id
+               WHERE (%s IS NULL OR pm.created_at::date >= %s)
+                 AND (%s IS NULL OR pm.created_at::date <= %s)
                UNION ALL
                SELECT 'reseller_'||l.entry_type AS kind,l.id,l.delta,l.description AS detail,
-                      '' AS reference,l.created_by AS actor,l.created_at,l.sale_id
-               FROM crm_reseller_ledger l
+                      '' AS reference,l.created_by AS actor,l.created_at,l.sale_id,r.wallet_currency AS currency
+               FROM crm_reseller_ledger l JOIN crm_resellers r ON r.id=l.reseller_id
                WHERE (%s IS NULL OR l.created_at::date >= %s)
                  AND (%s IS NULL OR l.created_at::date <= %s)
                ORDER BY created_at DESC LIMIT 1000""",
