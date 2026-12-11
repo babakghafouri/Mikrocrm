@@ -474,6 +474,10 @@ def create_sale(body: SaleCreate, actor=Depends(require_roles("admin","manager",
                 raise HTTPException(404, "Active reseller not found")
             if reseller["wallet_currency"] != plan["currency"]:
                 raise HTTPException(409, "Plan currency does not match the reseller wallet currency")
+            if customer["reseller_id"] not in (None,reseller_id):
+                raise HTTPException(409, "Customer already belongs to another reseller")
+            if customer["reseller_id"] is None and actor["role"] != "reseller":
+                conn.execute("UPDATE crm_customers SET reseller_id=%s WHERE id=%s", (reseller_id,body.customer_id))
         sale = conn.execute(
             """INSERT INTO crm_sales(customer_id,plan_id,amount,paid,initial_paid,idempotency_key,status,reseller_id,router_id,router_username)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
