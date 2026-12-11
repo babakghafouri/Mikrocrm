@@ -17,7 +17,7 @@ class RouterOS:
     def users(self):
         return self._get("user-manager/user", {".proplist": ".id,name,disabled"})
     def profiles(self):
-        return self._get("user-manager/profile", {".proplist": ".id,name,validity,starts-when"})
+        return self._get("user-manager/profile", {".proplist": ".id,name,name-for-users,comment,validity,starts-when,override-shared-users"})
     def resource(self):
         return self._get("system/resource", {".proplist": "version"})
     def create_user(self, payload):
