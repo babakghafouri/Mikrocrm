@@ -109,13 +109,13 @@ def encrypted(body, old=None):
 
 class UserCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.@-]+$")
-    password: SecretStr = Field(min_length=1, max_length=512)
+    password: SecretStr = Field(min_length=8, max_length=512)
     group: str = Field(default="default", min_length=1, max_length=128)
     shared_users: int = Field(default=1, ge=1, le=1000)
     comment: str = Field(default="", max_length=255)
 
 class UserUpdate(BaseModel):
-    password: SecretStr | None = None
+    password: SecretStr | None = Field(default=None, min_length=8, max_length=512)
     disabled: bool | None = None
     shared_users: int | None = Field(default=None, ge=1, le=1000)
     comment: str | None = Field(default=None, max_length=255)
