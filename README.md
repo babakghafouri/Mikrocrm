@@ -9,8 +9,9 @@ MikroCRM is a RouterOS 7 User Manager CRM and reseller workspace. It uses the Mi
 - User Manager profiles, limitations, profile-limitation links and user-profile assignment.
 - Customer records and plans tied to an existing User Manager profile on a selected router.
 - Manual sales, partial/full payment recording, provisioning state, retry, subscription renewal and cancellation.
-- Reseller login accounts, prepaid credit ledger, sales debit and commission entries.
-- Accounting summary, payment list and combined financial ledger.
+- Reseller login accounts, customer-portfolio isolation, a single-currency prepaid wallet per reseller, sales debit, commission entries and failed-provisioning refunds.
+- Accounting summary, payment list and combined financial ledger grouped by currency, plus plan and reseller performance reports.
+- Sale-time snapshots preserve the purchased plan name, profile, duration and currency even if the catalog is edited later.
 
 ## Deployment
 
