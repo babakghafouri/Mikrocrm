@@ -47,6 +47,7 @@ def test_read_only_snapshot(configured,monkeypatch):
             "/rest/user-manager":{"enabled":"yes","use-profiles":"yes"},
             "/rest/user-manager/user":[{"name":"demo","password":"upstream-secret"}],
             "/rest/user-manager/profile":[{"name":"monthly"}],
+            "/rest/user-manager/session":[{"user":"demo","active":"yes","download":"1024","upload":"512"}],
         }[request.url.path])
     monkeypatch.setattr(inv,"RouterOS",lambda *a,**kw: RouterOS(*a,**kw,transport=httpx.MockTransport(handler)))
     row = {"host":"192.168.171.1","port":443,"username":"reader","encrypted_password":inv.cipher().encrypt(b"private").decode(),"ca_pem":"","service_role":"both"}
