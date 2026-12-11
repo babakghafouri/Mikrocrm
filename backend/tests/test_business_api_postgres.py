@@ -72,7 +72,7 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     paid = client.post(f"/api/crm/business/sales/{sale_id}/payments",headers=headers,json={
         "amount":60000,"method":"cash","reference":"cash desk",
         "idempotency_key":"payment-rest-key-0001"})
-    assert paid.status_code == 200, paid.text
+    assert paid.status_code == 201, paid.text
     assert paid.json()["status"] == "active"
     subscriptions = client.get("/api/crm/business/subscriptions",headers=headers)
     assert subscriptions.status_code == 200
