@@ -49,6 +49,9 @@ ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS provision_attempts integer NOT NU
 ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS profile_name text;
 ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS duration_days integer;
 ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS currency text NOT NULL DEFAULT 'IRR';
+UPDATE crm_sales s SET profile_name=p.profile,duration_days=p.duration_days,currency=p.currency,
+ router_id=COALESCE(s.router_id,p.router_id)
+ FROM crm_plans p WHERE p.id=s.plan_id AND s.profile_name IS NULL;
 CREATE TABLE IF NOT EXISTS crm_payments (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  sale_id bigint NOT NULL REFERENCES crm_sales(id),
@@ -732,7 +735,7 @@ def sales_by_plan(start_date: date | None = None, end_date: date | None = None):
         raise HTTPException(422, "Start date must not be after end date")
     with db() as conn:
         return conn.execute(
-            """SELECT p.id AS plan_id,p.name AS plan_name,s.currency,
+            """SELECT p.id AS plan_id,p.name AS plan_name,COALESCE(s.currency,p.currency) AS currency,
                       count(s.id) AS sales,COALESCE(sum(s.amount),0) AS invoiced,
                       COALESCE(sum(s.paid),0) AS received,
                       COALESCE(sum(s.amount-s.paid),0) AS receivable
@@ -740,7 +743,7 @@ def sales_by_plan(start_date: date | None = None, end_date: date | None = None):
                  AND s.status <> 'cancelled'
                  AND (%s::date IS NULL OR s.created_at::date >= %s::date)
                  AND (%s::date IS NULL OR s.created_at::date <= %s::date)
-               GROUP BY p.id,p.name,s.currency ORDER BY invoiced DESC,p.name""",
+               GROUP BY p.id,p.name,COALESCE(s.currency,p.currency) ORDER BY invoiced DESC,p.name""",
             (start_date,start_date,end_date,end_date),
         ).fetchall()
 
