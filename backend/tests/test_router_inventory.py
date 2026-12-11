@@ -159,3 +159,36 @@ def test_profile_limitation_and_assignment_routes(configured, monkeypatch):
     assert client.delete(base+"/user-profiles/%2Aup1",headers=headers).status_code == 200
     assert client.post(base+"/profiles",headers=headers,json={"name":"bad/name"}).status_code == 422
     assert client.post(base+"/users/demo/profiles",json={"profile":"monthly"}).status_code == 401
+
+
+def test_routeros_user_manager_methods_use_rest_verbs():
+    requests = []
+    def handler(request):
+        requests.append((request.method,request.url.path))
+        if request.method == "GET":
+            if request.url.path.endswith("/user-manager"):
+                return httpx.Response(200,json={"enabled":"yes","use-profiles":"yes"})
+            if request.url.path.endswith("/session"):
+                return httpx.Response(200,json=[])
+            return httpx.Response(200,json={".id":"*1"})
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200,json={".id":"*1"})
+    with RouterOS("https://lab.invalid","reader","secret",transport=httpx.MockTransport(handler)) as client:
+        assert client.settings()["enabled"] == "yes"
+        client.create_profile({"name":"monthly","validity":"30d"})
+        client.update_profile("*1",{"validity":"60d"})
+        client.delete_profile("*1")
+        client.create_limitation({"name":"monthly-cap","download-limit":1024})
+        client.create_profile_limitation({"profile":"monthly","limitation":"monthly-cap"})
+        client.assign_profile("demo","monthly")
+        client.delete_user_profile("*1")
+        assert client.sessions() == []
+    assert ("GET","/rest/user-manager") in requests
+    assert ("PUT","/rest/user-manager/profile") in requests
+    assert ("PATCH","/rest/user-manager/profile/*1") in requests
+    assert ("DELETE","/rest/user-manager/profile/*1") in requests
+    assert ("PUT","/rest/user-manager/limitation") in requests
+    assert ("PUT","/rest/user-manager/profile-limitation") in requests
+    assert ("PUT","/rest/user-manager/user-profile") in requests
+    assert ("DELETE","/rest/user-manager/user-profile/*1") in requests
