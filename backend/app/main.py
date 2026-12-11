@@ -15,7 +15,7 @@ async def lifespan(app):
         initialize_business()
         bootstrap_admin()
     yield
-app = FastAPI(title="MikroCRM", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="MikroCRM", version="0.5.0", lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(router)
 app.include_router(router_api)
