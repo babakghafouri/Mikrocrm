@@ -58,8 +58,17 @@ def test_real_preflight_tls(case, tmp_path, monkeypatch):
                 raw, _ = listener.accept()
                 with raw:
                     raw.settimeout(8)
-                    with server.wrap_socket(raw, server_side=True) as tls:
+                    tls = server.wrap_socket(raw, server_side=True)
+                    try:
                         received.append(tls.recv(4096))
+                    finally:
+                        # The client closes immediately after the verified
+                        # preflight response; a peer close during close_notify
+                        # is benign after the handshake and empty read succeed.
+                        try:
+                            tls.close()
+                        except BrokenPipeError:
+                            pass
             except ssl.SSLError as exc:
                 errors.append(exc)
             except OSError as exc:
