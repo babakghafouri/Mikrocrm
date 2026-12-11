@@ -371,8 +371,6 @@ def _provision_sale(sale_id: int, actor_name: str):
         if sale["paid"] < sale["amount"]:
             conn.execute("UPDATE crm_sales SET status='pending_payment' WHERE id=%s", (sale_id,))
             return _sale_view(conn, sale_id)
-        if not sale["is_active"]:
-            raise HTTPException(409, "Plan is inactive")
         if sale["reseller_id"] and sale["wallet_currency"] != sale["currency"]:
             raise HTTPException(409, "Plan currency does not match the reseller wallet currency")
         if sale["reseller_id"] and not sale["wallet_charged"]:
