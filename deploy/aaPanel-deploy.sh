@@ -11,7 +11,6 @@ if [[ -n "$(git status --porcelain)" ]]; then
   exit 1
 fi
 
-PREVIOUS_SHA="$(git rev-parse HEAD)"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
@@ -23,14 +22,24 @@ test -s "$BACKUP_DIR/mikrocrm-$STAMP.sql.gz"
 echo "==> Fetching latest main"
 git fetch origin main
 git switch main
+PREVIOUS_SHA="$(git rev-parse HEAD)"
 git pull --ff-only origin main
 NEW_SHA="$(git rev-parse HEAD)"
+
+rollback() {
+  echo "ERROR: Deployment failed. Rolling back application code to $PREVIOUS_SHA" >&2
+  git reset --hard "$PREVIOUS_SHA"
+  docker compose up -d --build --remove-orphans
+}
 
 echo "==> Validating Compose configuration"
 docker compose config -q
 
 echo "==> Building and starting MikroCRM"
-docker compose up -d --build --remove-orphans
+if ! docker compose up -d --build --remove-orphans; then
+  rollback
+  exit 1
+fi
 
 echo "==> Waiting for readiness"
 READY=0
@@ -43,9 +52,7 @@ for attempt in $(seq 1 45); do
 done
 
 if [[ "$READY" -ne 1 ]]; then
-  echo "ERROR: New release failed readiness. Rolling back application code to $PREVIOUS_SHA" >&2
-  git reset --hard "$PREVIOUS_SHA"
-  docker compose up -d --build --remove-orphans
+  rollback
   echo "Rollback attempted. Inspect: docker compose ps -a && docker compose logs --tail=200"
   exit 1
 fi
