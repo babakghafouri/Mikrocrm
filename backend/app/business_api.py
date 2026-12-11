@@ -326,19 +326,41 @@ def set_reseller_active(reseller_id: int, is_active: bool, actor=Depends(require
 
 @api.post("/resellers/{reseller_id}/credit", status_code=201, dependencies=[Depends(require_roles("admin","manager"))])
 def credit_reseller(reseller_id: int, body: CreditInput, actor=Depends(require_roles("admin","manager"))):
+    def replay(existing):
+        if (existing["reseller_id"], existing["delta"], existing["entry_type"], existing["description"]) != (
+            reseller_id, body.amount, "credit", body.description
+        ):
+            raise HTTPException(409, "Idempotency key conflict")
+        return existing
+
     with db() as conn:
-        old = conn.execute("SELECT * FROM crm_reseller_ledger WHERE idempotency_key=%s", (body.idempotency_key,)).fetchone()
+        old = conn.execute(
+            "SELECT * FROM crm_reseller_ledger WHERE idempotency_key=%s",
+            (body.idempotency_key,),
+        ).fetchone()
         if old:
-            if old["reseller_id"] != reseller_id or old["delta"] != body.amount:
-                raise HTTPException(409, "Idempotency key conflict")
-            return old
-        if not conn.execute("SELECT id FROM crm_resellers WHERE id=%s AND is_active=true", (reseller_id,)).fetchone():
+            return replay(old)
+        if not conn.execute(
+            "SELECT id FROM crm_resellers WHERE id=%s AND is_active=true",
+            (reseller_id,),
+        ).fetchone():
             raise HTTPException(404, "Active reseller not found")
         row = conn.execute(
             """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,idempotency_key,created_by)
-               VALUES (%s,%s,'credit',%s,%s,%s) RETURNING *""",
+               VALUES (%s,%s,'credit',%s,%s,%s)
+               ON CONFLICT (idempotency_key) DO NOTHING
+               RETURNING *""",
             (reseller_id,body.amount,body.description,body.idempotency_key,actor["username"]),
         ).fetchone()
+        if not row:
+            # Another request may have committed the same key after our first lookup.
+            old = conn.execute(
+                "SELECT * FROM crm_reseller_ledger WHERE idempotency_key=%s",
+                (body.idempotency_key,),
+            ).fetchone()
+            if old:
+                return replay(old)
+            raise HTTPException(409, "Idempotency key conflict")
         audit(conn, actor["username"], "reseller_credit", "reseller", reseller_id)
         return row
 
