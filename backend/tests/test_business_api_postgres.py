@@ -38,10 +38,12 @@ def crm(monkeypatch):
 def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     client, headers = crm
     class FakeRouter:
+        created_users = []
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def settings(self): return {"enabled":"yes","use-profiles":"yes"}
-        def users(self): return [{"name":"subscriber01"}]
+        def users(self): return [{"name":"subscriber01"}]+[{"name":x} for x in self.created_users]
+        def create_user(self, payload): self.created_users.append(payload["name"])
         def profiles(self): return [{"name":"basic-30d"}]
         def assign_profile(self, username, profile):
             assert (username,profile)==("subscriber01","basic-30d")
@@ -64,6 +66,10 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
         "price":100000,"duration_days":30,"currency":"IRR"})
     assert plan.status_code == 201, plan.text
     plan_id = plan.json()["id"]
+    router_user = client.post("/api/crm/business/plans/"+str(plan_id)+"/users",headers=headers,json={
+        "name":"admin_created_user","password":"a-secure-user-password","group":"default","shared_users":1})
+    assert router_user.status_code == 201, router_user.text
+    assert "a-secure-user-password" not in router_user.text
 
     partial = client.post("/api/crm/business/sales",headers=headers,json={
         "customer_id":customer_id,"plan_id":plan_id,"router_username":"subscriber01",
@@ -120,6 +126,10 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert client.get("/api/crm/router-inventory",headers=reseller_headers).status_code == 403
     assert client.get("/api/crm/business/resellers/me",headers=reseller_headers).status_code == 200
     assert client.get("/api/crm/business/resellers",headers=reseller_headers).status_code == 403
+    reseller_router_user = client.post("/api/crm/business/plans/"+str(plan_id)+"/users",headers=reseller_headers,json={
+        "name":"agent_created_user","password":"another-secure-user-password","group":"default","shared_users":1})
+    assert reseller_router_user.status_code == 201, reseller_router_user.text
+    assert "another-secure-user-password" not in reseller_router_user.text
     euro_plan = client.post("/api/crm/business/plans",headers=headers,json={
         "router_id":"router1","name":"Euro Plan","profile":"basic-30d",
         "price":10,"duration_days":30,"currency":"EUR"})
@@ -133,7 +143,7 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
         "paid":100000,"idempotency_key":"reseller-forbidden-sale-001"})
     assert forbidden_sale.status_code == 403
     reseller_sale = client.post("/api/crm/business/sales",headers=headers,json={
-        "customer_id":reseller_customer_id,"plan_id":plan_id,"router_username":"subscriber01",
+        "customer_id":reseller_customer_id,"plan_id":plan_id,"router_username":"agent_created_user",
         "paid":100000,"reseller_id":reseller_id,"idempotency_key":"reseller-sale-key-0001"})
     assert reseller_sale.status_code == 201, reseller_sale.text
     assert reseller_sale.json()["status"] == "active"
