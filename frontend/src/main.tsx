@@ -13,7 +13,7 @@ type Customer = {id:number;name:string;phone:string};
 type BusinessPlan = {id:number;router_id:string;name:string;profile:string;price:number;duration_days:number;currency:string;is_active:boolean};
 type SaleRow = {id:number;customer_id:number;plan_id:number;amount:number;paid:number;status:string;router_username:string;plan_name:string;currency:string};
 type Subscription = {id:number;sale_id:number;router_id:string;router_username:string;profile_name:string;assignment_id:string;state:string;router_end_time:string;customer_name:string;plan_name:string};
-type Reseller = {id:number;user_id?:number;name:string;phone:string;commission_bps:number;is_active:boolean;username?:string;balance:number};
+type Reseller = {id:number;user_id?:number;name:string;phone:string;commission_bps:number;wallet_currency:string;is_active:boolean;username?:string;balance:number};
 type LedgerRow = {id:number;kind?:string;entry_type?:string;delta:number;detail?:string;description?:string;reference?:string;actor?:string;created_by?:string;created_at:string;sale_id?:number};
 const blank:Form={label:'',host:'',port:443,service_role:'both',username:'',password:'',ca_pem:''};
 const base='/api/crm/router-inventory';
@@ -68,7 +68,7 @@ function App(){
  const [planDraft,setPlanDraft]=useState({name:'',profile:'',price:0,duration_days:30,currency:'IRR'});
  const [saleDraft,setSaleDraft]=useState({customer_id:0,plan_id:0,router_username:'',paid:0});
  const [paymentDraft,setPaymentDraft]=useState({sale_id:0,amount:0,method:'manual',reference:''});
- const [resellerDraft,setResellerDraft]=useState({username:'',password:'',name:'',phone:'',commission_bps:0});
+ const [resellerDraft,setResellerDraft]=useState({username:'',password:'',name:'',phone:'',commission_bps:0,wallet_currency:'IRR'});
  const [creditDraft,setCreditDraft]=useState({reseller_id:0,amount:0,description:'شارژ اعتبار نماینده'});
  const [selectedLedger,setSelectedLedger]=useState<LedgerRow[]>([]);
  const [accounting,setAccounting]=useState<any>(null);
@@ -189,7 +189,7 @@ function App(){
  })}
  async function createReseller(e:React.FormEvent){e.preventDefault();await run(async()=>{
    await api('/api/crm/business/resellers',token,'POST',resellerDraft);
-   setResellerDraft({username:'',password:'',name:'',phone:'',commission_bps:0});
+   setResellerDraft({username:'',password:'',name:'',phone:'',commission_bps:0,wallet_currency:'IRR'});
    setResellers(await api<Reseller[]>('/api/crm/business/resellers',token));setNotice('حساب نماینده ایجاد شد.');
  })}
  async function creditReseller(e:React.FormEvent){e.preventDefault();await run(async()=>{
@@ -278,21 +278,22 @@ function App(){
  <label>شماره تماس<input value={resellerDraft.phone} onChange={e=>setResellerDraft(v=>({...v,phone:e.target.value}))}/></label>
  <label>نام کاربری ورود<input required minLength={3} value={resellerDraft.username} onChange={e=>setResellerDraft(v=>({...v,username:e.target.value}))}/></label>
  <label>رمز عبور (حداقل ۱۴ نویسه)<input required minLength={14} type="password" value={resellerDraft.password} onChange={e=>setResellerDraft(v=>({...v,password:e.target.value}))}/></label>
- <label>کمیسیون (Basis Points)<input type="number" min="0" max="5000" value={resellerDraft.commission_bps} onChange={e=>setResellerDraft(v=>({...v,commission_bps:Number(e.target.value)}))}/></label>
+ <label>واحد پول کیف اعتبار<select value={resellerDraft.wallet_currency} onChange={e=>setResellerDraft(v=>({...v,wallet_currency:e.target.value}))}><option value="IRR">IRR</option><option value="IRT">IRT</option><option value="EUR">EUR</option><option value="USD">USD</option></select></label>
+ <label>کمیسیون (Basis Points؛ ۱۰۰ = ۱٪)<input type="number" min="0" max="5000" value={resellerDraft.commission_bps} onChange={e=>setResellerDraft(v=>({...v,commission_bps:Number(e.target.value)}))}/></label>
  <button disabled={busy}>ساخت حساب نماینده</button></form></article>}
  {role!=='reseller'&&<article><h2>شارژ اعتبار نماینده</h2><form onSubmit={creditReseller}>
- <label>نماینده<select required value={creditDraft.reseller_id||''} onChange={e=>setCreditDraft(v=>({...v,reseller_id:Number(e.target.value)}))}><option value="">انتخاب نماینده</option>{resellers.map(r=><option key={r.id} value={r.id}>{r.name} — مانده {Number(r.balance).toLocaleString()}</option>)}</select></label>
+ <label>نماینده<select required value={creditDraft.reseller_id||''} onChange={e=>setCreditDraft(v=>({...v,reseller_id:Number(e.target.value)}))}><option value="">انتخاب نماینده</option>{resellers.map(r=><option key={r.id} value={r.id}>{r.name} — مانده {Number(r.balance).toLocaleString()} {r.wallet_currency}</option>)}</select></label>
  <label>مبلغ شارژ<input type="number" min="1" required value={creditDraft.amount} onChange={e=>setCreditDraft(v=>({...v,amount:Number(e.target.value)}))}/></label>
  <label>شرح<input value={creditDraft.description} onChange={e=>setCreditDraft(v=>({...v,description:e.target.value}))}/></label>
  <button disabled={busy||!creditDraft.reseller_id}>ثبت شارژ</button></form></article>}
- <article><h2>{role==='reseller'?'حساب و دفتر اعتبار من':'نمایندگان ('+resellers.length+')'}</h2>{resellers.map(r=><div key={r.id}><b>{r.name} — {r.username}</b><p>اعتبار: {Number(r.balance).toLocaleString()} · کمیسیون: {(r.commission_bps/100).toFixed(2)}٪ · {r.is_active?'فعال':'غیرفعال'}</p><button disabled={busy} onClick={()=>showResellerLedger(r.id)}>دفتر حساب</button>{role!=='reseller'&&<button disabled={busy} onClick={()=>run(async()=>{await api('/api/crm/business/resellers/'+r.id+'/active?is_active='+String(!r.is_active),token,'PATCH');setResellers(await api<Reseller[]>('/api/crm/business/resellers',token));setNotice('وضعیت حساب نماینده تغییر کرد.')})}>{r.is_active?'غیرفعال‌سازی':'فعال‌سازی'}</button>}</div>)}
+ <article><h2>{role==='reseller'?'حساب و دفتر اعتبار من':'نمایندگان ('+resellers.length+')'}</h2>{resellers.map(r=><div key={r.id}><b>{r.name} — {r.username}</b><p>اعتبار: {Number(r.balance).toLocaleString()} {r.wallet_currency} · کمیسیون: {(r.commission_bps/100).toFixed(2)}٪ · {r.is_active?'فعال':'غیرفعال'}</p><button disabled={busy} onClick={()=>showResellerLedger(r.id)}>دفتر حساب</button>{role!=='reseller'&&<button disabled={busy} onClick={()=>run(async()=>{await api('/api/crm/business/resellers/'+r.id+'/active?is_active='+String(!r.is_active),token,'PATCH');setResellers(await api<Reseller[]>('/api/crm/business/resellers',token));setNotice('وضعیت حساب نماینده تغییر کرد.')})}>{r.is_active?'غیرفعال‌سازی':'فعال‌سازی'}</button>}</div>)}
  <h3>گردش حساب انتخاب‌شده</h3>{selectedLedger.map(l=><div key={l.id}><b>{l.entry_type||l.kind}</b><p>{l.delta.toLocaleString()} · {l.description||l.detail||''} · {l.created_at}</p></div>)}
  </article>
  </>:page==='accounting'?<>
  <article><h2>خلاصه مالی</h2>{accounting?<div className="metric-grid"><article className="metric-card"><span>تعداد فروش</span><strong>{accounting.sales.sale_count}</strong></article><article className="metric-card"><span>مبلغ فاکتورها</span><strong>{Number(accounting.sales.invoiced).toLocaleString()}</strong></article><article className="metric-card"><span>دریافتی</span><strong>{Number(accounting.sales.received).toLocaleString()}</strong></article><article className="metric-card"><span>مانده مطالبات</span><strong>{Number(accounting.sales.receivable).toLocaleString()}</strong></article></div>:<p>در حال دریافت اطلاعات حسابداری...</p>}</article>
  <article><h2>دفتر کل و گردش مالی</h2>{accountingLedger.map(l=><div key={l.kind+'-'+l.id}><b>{l.kind} · {l.detail}</b><p>{Number(l.delta).toLocaleString()} · {l.actor} · {l.created_at} · فروش #{l.sale_id||'—'}</p></div>)}</article>
  <article><h2>گزارش فروش به تفکیک پلن</h2>{salesByPlan.map(p=><div key={p.plan_id}><b>{p.plan_name}</b><p>فروش: {p.sales} · فاکتور: {Number(p.invoiced).toLocaleString()} · دریافتی: {Number(p.received).toLocaleString()} · مانده: {Number(p.receivable).toLocaleString()} {p.currency}</p></div>)}</article>
- <article><h2>عملکرد نمایندگان</h2>{resellerPerformance.map(r=><div key={r.id}><b>{r.name} — {r.username}</b><p>فروش: {r.sales_count} · مبلغ فروش: {Number(r.sales_amount).toLocaleString()} · کمیسیون: {Number(r.commission_total).toLocaleString()} · اعتبار: {Number(r.wallet_balance).toLocaleString()}</p></div>)}</article>
+ <article><h2>عملکرد نمایندگان</h2>{resellerPerformance.map(r=><div key={r.id}><b>{r.name} — {r.username}</b><p>فروش: {r.sales_count} · مبلغ فروش: {Number(r.sales_amount).toLocaleString()} · کمیسیون: {Number(r.commission_total).toLocaleString()} · اعتبار: {Number(r.wallet_balance).toLocaleString()} {r.wallet_currency}</p></div>)}</article>
  </>:page==='profiles'?<>
  <article><h2>انتخاب روتر</h2><label>روتر User Manager<select value={selectedRouterId} onChange={e=>setSelectedRouterId(e.target.value)}><option value="">انتخاب روتر</option>{rows.filter(r=>r.service_role!=='nas').map(r=><option key={r.id} value={r.id}>{r.label} — {r.host}</option>)}</select></label></article>
  {selectedRouterId&&<>
