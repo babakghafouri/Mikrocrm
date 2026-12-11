@@ -146,6 +146,7 @@ def login(body: Login):
         valid = bool(user and user["is_active"] and verify_password(body.password, user["password_hash"]))
         security_audit(
             conn, username, "login_succeeded" if valid else "login_failed",
+            actor_user_id=user["id"] if valid else None,
             subject_username=username, subject_user_id=user["id"] if user else None,
             success=valid,
         )
