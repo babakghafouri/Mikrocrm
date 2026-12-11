@@ -142,6 +142,16 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     credit = client.post(f"/api/crm/business/resellers/{reseller_id}/credit",headers=headers,json={
         "amount":100000,"description":"Initial credit","idempotency_key":"reseller-credit-key-01"})
     assert credit.status_code == 201, credit.text
+    replayed_credit = client.post(f"/api/crm/business/resellers/{reseller_id}/credit",headers=headers,json={
+        "amount":100000,"description":"Initial credit","idempotency_key":"reseller-credit-key-01"})
+    assert replayed_credit.status_code == 201, replayed_credit.text
+    assert replayed_credit.json()["id"] == credit.json()["id"]
+    changed_credit_amount = client.post(f"/api/crm/business/resellers/{reseller_id}/credit",headers=headers,json={
+        "amount":100001,"description":"Initial credit","idempotency_key":"reseller-credit-key-01"})
+    assert changed_credit_amount.status_code == 409
+    changed_credit_description = client.post(f"/api/crm/business/resellers/{reseller_id}/credit",headers=headers,json={
+        "amount":100000,"description":"Different reason","idempotency_key":"reseller-credit-key-01"})
+    assert changed_credit_description.status_code == 409
     reseller_login = client.post("/api/auth/login",json={"username":"agent01","password":"very-strong-password-123"})
     assert reseller_login.status_code == 200
     reseller_headers = {"Authorization":"Bearer "+reseller_login.json()["access_token"]}
@@ -180,6 +190,15 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
         "paid":100000,"reseller_id":reseller_id,"idempotency_key":"reseller-sale-key-0001"})
     assert reseller_sale.status_code == 201, reseller_sale.text
     assert reseller_sale.json()["status"] == "active"
+    with biz.db() as conn:
+        commission_entry = conn.execute(
+            "SELECT idempotency_key,delta FROM crm_reseller_ledger WHERE sale_id=%s AND entry_type='commission'",
+            (reseller_sale.json()["id"],),
+        ).fetchone()
+    commission_key_collision = client.post(f"/api/crm/business/resellers/{reseller_id}/credit",headers=headers,json={
+        "amount":commission_entry["delta"],"description":"Collision attempt",
+        "idempotency_key":commission_entry["idempotency_key"]})
+    assert commission_key_collision.status_code == 409
     ledger = client.get(f"/api/crm/business/resellers/{reseller_id}/ledger",headers=headers)
     assert ledger.status_code == 200
     assert [x["entry_type"] for x in ledger.json()] == ["commission","sale_debit","credit"]
