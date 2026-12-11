@@ -29,13 +29,14 @@ async function api<T>(path:string,token:string,method='GET',body?:unknown):Promi
 
 function App(){
  const [advanced,setAdvanced]=useState(false);
- const [page,setPage]=useState<'dashboard'|'routers'|'profiles'|'customers'|'sales'|'resellers'|'accounting'>('dashboard');
+ const [page,setPage]=useState<'dashboard'|'routers'|'profiles'|'customers'|'sales'|'resellers'|'accounting'|'settings'>('dashboard');
  const [checks,setChecks]=useState<Record<string,boolean>>({});
  const [status,setStatus]=useState('در حال بررسی');
  const [token,setToken]=useState('');
  const [role,setRole]=useState('');
  const [username,setUsername]=useState('');
  const [password,setPassword]=useState('');
+ const [passwordChange,setPasswordChange]=useState({current_password:'',new_password:'',confirm_password:''});
  const [rows,setRows]=useState<Router[]>([]);
  const [form,setForm]=useState<Form>(blank);
  const [edit,setEdit]=useState('');
@@ -311,6 +312,12 @@ function App(){
  <article><h2>دفتر کل و گردش مالی</h2>{accountingLedger.map(l=><div key={l.kind+'-'+l.id}><b>{l.kind} · {l.detail}</b><p>{Number(l.delta).toLocaleString()} {l.currency||''} · {l.actor} · {l.created_at} · فروش #{l.sale_id||'—'}</p></div>)}</article>
  <article><h2>گزارش فروش به تفکیک پلن</h2>{salesByPlan.map(p=><div key={p.plan_id}><b>{p.plan_name}</b><p>فروش: {p.sales} · فاکتور: {Number(p.invoiced).toLocaleString()} · دریافتی: {Number(p.received).toLocaleString()} · مانده: {Number(p.receivable).toLocaleString()} {p.currency}</p></div>)}</article>
  <article><h2>عملکرد نمایندگان</h2>{resellerPerformance.map(r=><div key={r.id}><b>{r.name} — {r.username}</b><p>فروش: {r.sales_count} · مبلغ فروش: {Number(r.sales_amount).toLocaleString()} · کمیسیون: {Number(r.commission_total).toLocaleString()} · اعتبار: {Number(r.wallet_balance).toLocaleString()} {r.wallet_currency}</p></div>)}</article>
+ </>:page==='settings'?<>
+ <article><h2>امنیت حساب کاربری</h2><p>برای تعویض رمز عبور، رمز فعلی و رمز جدید را وارد کنید. رمز جدید باید حداقل ۱۴ نویسه داشته باشد.</p><form onSubmit={async e=>{e.preventDefault();if(passwordChange.new_password!==passwordChange.confirm_password){setError('تکرار رمز جدید یکسان نیست');return;}await run(async()=>{await api('/api/auth/change-password',token,'POST',{current_password:passwordChange.current_password,new_password:passwordChange.new_password});setPasswordChange({current_password:'',new_password:'',confirm_password:''});setNotice('رمز عبور تغییر کرد. نشست‌های قبلی تا زمان انقضای توکن فعلی معتبر می‌مانند.')})}}>
+ <label>رمز عبور فعلی<input required type="password" autoComplete="current-password" value={passwordChange.current_password} onChange={e=>setPasswordChange(v=>({...v,current_password:e.target.value}))}/></label>
+ <label>رمز عبور جدید<input required minLength={14} type="password" autoComplete="new-password" value={passwordChange.new_password} onChange={e=>setPasswordChange(v=>({...v,new_password:e.target.value}))}/></label>
+ <label>تکرار رمز جدید<input required minLength={14} type="password" autoComplete="new-password" value={passwordChange.confirm_password} onChange={e=>setPasswordChange(v=>({...v,confirm_password:e.target.value}))}/></label>
+ <button disabled={busy}>تغییر رمز عبور</button></form></article>
  </>:page==='profiles'?<>
  <article><h2>انتخاب روتر</h2><label>روتر User Manager<select value={selectedRouterId} onChange={e=>setSelectedRouterId(e.target.value)}><option value="">انتخاب روتر</option>{rows.filter(r=>r.service_role!=='nas').map(r=><option key={r.id} value={r.id}>{r.label} — {r.host}</option>)}</select></label></article>
  {selectedRouterId&&<>
