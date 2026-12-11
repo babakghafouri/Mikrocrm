@@ -51,3 +51,20 @@ def test_read_only_snapshot(configured,monkeypatch):
     result = inv.check(row)
     assert result["identity"] == {"name":"lab"}
     assert result["users"] == [{"name":"demo"}]
+
+
+def test_preflight_guards(configured, monkeypatch):
+    client = TestClient(app)
+    path = "/api/crm/router-inventory/preflight"
+    headers = {"Authorization": "Bearer " + "a"*32}
+    calls = []
+    def connect(*args, **kwargs):
+        calls.append(args)
+        raise TimeoutError()
+    monkeypatch.setattr(inv.socket, "create_connection", connect)
+    assert client.post(path, json={"host":"192.168.171.1"}).status_code == 401
+    assert client.post(path, headers=headers, json={"host":"127.0.0.1"}).status_code == 422
+    assert client.post(path, headers=headers, json={"host":"192.168.171.1","ca_pem":"invalid"}).status_code == 422
+    assert not calls
+    assert client.post(path, headers=headers, json={"host":"192.168.171.1"}).status_code == 504
+    assert calls == [(("192.168.171.1",443),)]
