@@ -80,6 +80,7 @@ def test_user_manager_crud_routes(configured, monkeypatch):
         def __init__(self, *args, **kwargs): pass
         def __enter__(self): return self
         def __exit__(self, *args): pass
+        def settings(self): return {"enabled":"yes","use-profiles":"yes"}
         def users(self): return [{".id": "*1", "name": "demo", "disabled": False, "password": "never-return"}]
         def create_user(self, payload):
             calls.append(("create", payload))
