@@ -174,7 +174,7 @@ def test_routeros_user_manager_methods_use_rest_verbs():
                 return httpx.Response(200,json={"enabled":"yes","use-profiles":"yes"})
             if request.url.path.endswith("/session"):
                 return httpx.Response(200,json=[])
-            if request.url.path.endswith("/user"):
+            if request.url.path == "/rest/user-manager/user":
                 return httpx.Response(200,json=[{".id":"*1","name":"demo","disabled":"no"}])
             return httpx.Response(200,json={".id":"*1"})
         if request.method == "DELETE":
