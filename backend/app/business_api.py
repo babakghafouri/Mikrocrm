@@ -469,6 +469,8 @@ def create_sale(body: SaleCreate, actor=Depends(require_roles("admin","manager",
         plan = conn.execute("SELECT * FROM crm_plans WHERE id=%s AND is_active=true", (body.plan_id,)).fetchone()
         if not customer or not plan:
             raise HTTPException(404, "Customer or active plan not found")
+        if reseller_id is None and customer["reseller_id"] is not None and actor["role"] != "reseller":
+            reseller_id = customer["reseller_id"]
         if actor["role"] == "reseller" and customer["reseller_id"] != reseller_id:
             raise HTTPException(403, "Resellers can only sell to customers in their own portfolio")
         if not plan["router_id"]:
