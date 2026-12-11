@@ -9,6 +9,9 @@ from app import router_inventory as inv
     ("192.168.171.1", 443, "invalid", "443"),
     ("192.168.171.1", 443, "192.168.171.0/24", "invalid"),
     ("192.168.172.1", 443, "192.168.171.0/24", "443"),
+    ("192.168.171.0", 443, "192.168.171.0/24", "443"),
+    ("192.168.171.255", 443, "192.168.171.0/24", "443"),
+    ("192.168.171.255", 443, "192.168.171.0/24,192.168.171.255/32", "443"),
     ("192.168.171.1", 8443, "192.168.171.0/24", "443"),
     ("127.0.0.1", 443, "0.0.0.0/0", "443"),
     ("169.254.169.254", 443, "0.0.0.0/0", "443"),
@@ -36,3 +39,10 @@ def test_explicit_alternate_port(monkeypatch):
     monkeypatch.setenv("CRM_ROUTER_ALLOWED_CIDRS", "192.168.171.1/32")
     monkeypatch.setenv("CRM_ROUTER_ALLOWED_PORTS", "8443")
     assert inv.target("192.168.171.1", 8443) == "https://192.168.171.1:8443"
+
+
+@pytest.mark.parametrize("host", ["192.168.171.0", "192.168.171.1"])
+def test_point_to_point_network(monkeypatch, host):
+    monkeypatch.setenv("CRM_ROUTER_ALLOWED_CIDRS", "192.168.171.0/31")
+    monkeypatch.setenv("CRM_ROUTER_ALLOWED_PORTS", "443")
+    assert inv.target(host, 443) == f"https://{host}:443"
