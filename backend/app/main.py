@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 from app.core import router, initialize
 from app.router_api import api as router_api
 from app.router_inventory import api as inventory_api, initialize_inventory
-from app.auth import router as auth_router, bootstrap_admin
+from app.auth import router as auth_router, bootstrap_admin, initialize_security_audit
 from app.business_api import api as business_api, initialize_business
 @asynccontextmanager
 async def lifespan(app):
@@ -13,6 +13,7 @@ async def lifespan(app):
         initialize()
         initialize_inventory()
         initialize_business()
+        initialize_security_audit()
         bootstrap_admin()
     yield
 app = FastAPI(title="MikroCRM", version="0.5.0", lifespan=lifespan)
