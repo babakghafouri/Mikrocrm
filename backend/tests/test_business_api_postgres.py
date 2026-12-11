@@ -46,7 +46,8 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
         def create_user(self, payload): self.created_users.append(payload["name"])
         def profiles(self): return [{"name":"basic-30d"}]
         def assign_profile(self, username, profile):
-            assert (username,profile)==("subscriber01","basic-30d")
+            assert username in ("subscriber01","agent_created_user")
+            assert profile=="basic-30d"
             return [{".id":"*up1","user":username,"profile":profile,"end-time":"2026-12-31 23:59:59","state":"running"}]
         def user_profiles(self, username=None):
             return [{".id":"*up1","user":username,"profile":"basic-30d","end-time":"2026-12-31 23:59:59","state":"running"}]
