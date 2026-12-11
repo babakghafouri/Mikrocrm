@@ -89,14 +89,25 @@ class Sale(BaseModel):
     idempotency_key: str = Field(min_length=16, max_length=100)
 
 @router.get("/customers", dependencies=[Depends(require_roles("admin","manager","sales","support","reseller"))])
-def customers():
+def customers(actor=Depends(authorize)):
     with db() as conn:
+        if actor["role"] == "reseller":
+            reseller = conn.execute("SELECT id FROM crm_resellers WHERE user_id=%s AND is_active=true", (actor["id"],)).fetchone()
+            if not reseller:
+                raise HTTPException(403, "Reseller account is not active")
+            return conn.execute("SELECT * FROM crm_customers WHERE reseller_id=%s ORDER BY id DESC LIMIT 500", (reseller["id"],)).fetchall()
         return conn.execute("SELECT * FROM crm_customers ORDER BY id DESC LIMIT 500").fetchall()
 
 @router.post("/customers", status_code=201, dependencies=[Depends(require_roles("admin","manager","sales","reseller"))])
-def add_customer(body: Customer):
+def add_customer(body: Customer, actor=Depends(authorize)):
     with db() as conn:
-        return conn.execute("INSERT INTO crm_customers(name,phone) VALUES (%s,%s) RETURNING *", (body.name,body.phone)).fetchone()
+        reseller_id = None
+        if actor["role"] == "reseller":
+            reseller = conn.execute("SELECT id FROM crm_resellers WHERE user_id=%s AND is_active=true", (actor["id"],)).fetchone()
+            if not reseller:
+                raise HTTPException(403, "Reseller account is not active")
+            reseller_id = reseller["id"]
+        return conn.execute("INSERT INTO crm_customers(name,phone,reseller_id) VALUES (%s,%s,%s) RETURNING *", (body.name,body.phone,reseller_id)).fetchone()
 
 @router.get("/plans", dependencies=[Depends(require_roles("admin","manager","sales","support","reseller"))])
 def plans():
