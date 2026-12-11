@@ -20,6 +20,17 @@ class RouterOS:
         return self._get("user-manager/profile", {".proplist": ".id,name,validity,starts-when"})
     def resource(self):
         return self._get("system/resource", {".proplist": "version"})
+    def create_user(self, payload):
+        response = self.client.put("user-manager/user", json=payload)
+        response.raise_for_status()
+        return response.json() if response.content else {}
+    def update_user(self, user_id, payload):
+        response = self.client.patch("user-manager/user/" + str(user_id), json=payload)
+        response.raise_for_status()
+        return response.json() if response.content else {}
+    def delete_user(self, user_id):
+        response = self.client.delete("user-manager/user/" + str(user_id))
+        response.raise_for_status()
     def _get(self, path, params=None):
         response = self.client.get(path, params=params)
         response.raise_for_status()
