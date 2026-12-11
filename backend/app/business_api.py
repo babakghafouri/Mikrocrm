@@ -707,14 +707,14 @@ def accounting_ledger(start_date: date | None = None, end_date: date | None = No
                       pm.reference,pm.received_by AS actor,pm.created_at,pm.sale_id,pl.currency
                FROM crm_payments pm JOIN crm_sales s ON s.id=pm.sale_id
                JOIN crm_plans pl ON pl.id=s.plan_id
-               WHERE (%s IS NULL OR pm.created_at::date >= %s)
-                 AND (%s IS NULL OR pm.created_at::date <= %s)
+               WHERE (%s::date IS NULL OR pm.created_at::date >= %s::date)
+                 AND (%s::date IS NULL OR pm.created_at::date <= %s::date)
                UNION ALL
                SELECT 'reseller_'||l.entry_type AS kind,l.id,l.delta,l.description AS detail,
                       '' AS reference,l.created_by AS actor,l.created_at,l.sale_id,r.wallet_currency AS currency
                FROM crm_reseller_ledger l JOIN crm_resellers r ON r.id=l.reseller_id
-               WHERE (%s IS NULL OR l.created_at::date >= %s)
-                 AND (%s IS NULL OR l.created_at::date <= %s)
+               WHERE (%s::date IS NULL OR l.created_at::date >= %s::date)
+                 AND (%s::date IS NULL OR l.created_at::date <= %s::date)
                ORDER BY created_at DESC LIMIT 1000""",
             (start_date,start_date,end_date,end_date,start_date,start_date,end_date,end_date),
         ).fetchall()
@@ -731,8 +731,8 @@ def sales_by_plan(start_date: date | None = None, end_date: date | None = None):
                       COALESCE(sum(s.amount-s.paid),0) AS receivable
                FROM crm_plans p LEFT JOIN crm_sales s ON s.plan_id=p.id
                  AND s.status <> 'cancelled'
-                 AND (%s IS NULL OR s.created_at::date >= %s)
-                 AND (%s IS NULL OR s.created_at::date <= %s)
+                 AND (%s::date IS NULL OR s.created_at::date >= %s::date)
+                 AND (%s::date IS NULL OR s.created_at::date <= %s::date)
                GROUP BY p.id,p.name,p.currency ORDER BY invoiced DESC,p.name""",
             (start_date,start_date,end_date,end_date),
         ).fetchall()
