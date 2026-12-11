@@ -378,18 +378,19 @@ def _provision_sale(sale_id: int, actor_name: str):
             if balance < sale["amount"]:
                 conn.execute("UPDATE crm_sales SET status='pending_credit',last_error='Reseller credit is insufficient' WHERE id=%s", (sale_id,))
                 return _sale_view(conn, sale_id)
-            conn.execute(
-                """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
-                   VALUES (%s,%s,'sale_debit',%s,%s,%s,%s)""",
-                (sale["reseller_id"],-sale["amount"],"Sale "+str(sale_id),sale_id,"sale-debit-"+str(sale_id)+"-"+str(attempt),actor_name),
-            )
-            commission = sale["amount"] * sale["commission_bps"] // 10000
-            if commission:
+            if sale["amount"] > 0:
                 conn.execute(
                     """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
-                       VALUES (%s,%s,'commission',%s,%s,%s,%s)""",
-                    (sale["reseller_id"],commission,"Commission for sale "+str(sale_id),sale_id,"sale-commission-"+str(sale_id)+"-"+str(attempt),actor_name),
+                       VALUES (%s,%s,'sale_debit',%s,%s,%s,%s)""",
+                    (sale["reseller_id"],-sale["amount"],"Sale "+str(sale_id),sale_id,"sale-debit-"+str(sale_id)+"-"+str(attempt),actor_name),
                 )
+                commission = sale["amount"] * sale["commission_bps"] // 10000
+                if commission:
+                    conn.execute(
+                        """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
+                           VALUES (%s,%s,'commission',%s,%s,%s,%s)""",
+                        (sale["reseller_id"],commission,"Commission for sale "+str(sale_id),sale_id,"sale-commission-"+str(sale_id)+"-"+str(attempt),actor_name),
+                    )
         conn.execute("UPDATE crm_sales SET status='provisioning',provision_attempts=%s,wallet_charged=CASE WHEN reseller_id IS NULL THEN wallet_charged ELSE true END,last_error='' WHERE id=%s", (attempt,sale_id))
     try:
         router = get_inventory_row(sale["router_id"])
