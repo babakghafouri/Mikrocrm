@@ -36,14 +36,14 @@ The router encryption key is essential. If it is lost, stored router passwords c
 
 ## Deployment on aaPanel
 
-After the release has been merged to `main`, from the server terminal run:
+After the release has been merged to `main` and that exact commit passed CI, substitute its full commit SHA and run from the server terminal:
 
 ```bash
 cd /opt/mikrocrm
-bash deploy/aaPanel-deploy.sh
+bash deploy/aaPanel-deploy.sh CI_VERIFIED_FULL_SHA
 ```
 
-The script checks for a clean Git tree, takes a PostgreSQL dump, fast-forwards `main`, rebuilds Compose services, waits for `/api/ready`, and attempts an application-code rollback if readiness fails. Database backups are written under `/opt/mikrocrm/backups`.
+The script checks the remote commit and a clean Git tree, creates and checks a private PostgreSQL dump, fast-forwards `main`, rebuilds only the application images, and waits for `/api/ready`. If the rollout fails it attempts an application rollback and checks readiness. It never restores the database or removes volumes automatically. Backups default to `/opt/mikrocrm/backups`; verify restoration to a separate database before a schema-changing upgrade, and keep the router encryption key backed up separately.
 
 ## CI
 
