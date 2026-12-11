@@ -52,6 +52,8 @@ class RouterOS:
         return self._put("user-manager/profile-limitation", payload)
     def delete_profile_limitation(self, link_id):
         self._delete("user-manager/profile-limitation/" + str(link_id))
+    def sessions(self):
+        return self._get("user-manager/session", {".proplist": ".id,user,started,ended,active,download,upload,uptime,calling-station-id,nas-ip-address,status"})
     def user_profiles(self, username=None):
         params = {".proplist": ".id,user,profile,end-time,state"}
         if username:
