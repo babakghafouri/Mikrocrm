@@ -267,7 +267,7 @@ function App(){
  <article><h2>ایجاد حساب مشترک در User Manager</h2><p>با انتخاب پلن، حساب روی روتر متصل به همان پلن ساخته می‌شود. رمز عبور در CRM نگهداری نمی‌شود.</p><form onSubmit={createPlanUser}>
  <label>پلن و روتر مقصد<select required value={userCreatePlanId||''} onChange={e=>setUserCreatePlanId(Number(e.target.value))}><option value="">انتخاب پلن</option>{businessPlans.filter(p=>p.is_active&&(role!=='reseller'||p.currency===resellers[0]?.wallet_currency)).map(p=><option key={p.id} value={p.id}>{p.name} · {p.profile} · {p.currency}</option>)}</select></label>
  <label>نام کاربری<input required maxLength={128} value={userCreateDraft.name} onChange={e=>setUserCreateDraft(v=>({...v,name:e.target.value}))}/></label>
- <label>رمز عبور اولیه<input required type="password" autoComplete="new-password" value={userCreateDraft.password} onChange={e=>setUserCreateDraft(v=>({...v,password:e.target.value}))}/></label>
+ <label>رمز عبور اولیه<input required minLength={8} type="password" autoComplete="new-password" value={userCreateDraft.password} onChange={e=>setUserCreateDraft(v=>({...v,password:e.target.value}))}/></label>
  <label>گروه User Manager<input required value={userCreateDraft.group} onChange={e=>setUserCreateDraft(v=>({...v,group:e.target.value}))}/></label>
  <label>تعداد نشست همزمان<input type="number" min="1" max="1000" value={userCreateDraft.shared_users} onChange={e=>setUserCreateDraft(v=>({...v,shared_users:Number(e.target.value)}))}/></label>
  <button disabled={busy||!userCreatePlanId}>ساخت کاربر و آماده‌سازی فروش</button></form></article>
@@ -356,7 +356,7 @@ function App(){
  <details open={advanced} onToggle={e=>setAdvanced(e.currentTarget.open)}><summary>تنظیمات پیشرفته اتصال (پورت و نقش)</summary><label>پورت HTTPS <input type="number" required min={1} max={65535} value={form.port} onChange={e=>field('port',Number(e.target.value))}/></label>
  <label>نقش <select value={form.service_role} onChange={e=>field('service_role',e.target.value)}><option value="both">میکروتیک و User Manager</option><option value="nas">میکروتیک / NAS</option><option value="user-manager">User Manager</option></select></label></details>
  <label>نام کاربری API <input required autoComplete="off" value={form.username} onChange={e=>field('username',e.target.value)}/></label>
- <label>رمز عبور API <input type="password" required={!edit} autoComplete="new-password" value={form.password} onChange={e=>field('password',e.target.value)}/></label>
+ <label>رمز عبور API <input type="password" minLength={8} required={!edit} autoComplete="new-password" value={form.password} onChange={e=>field('password',e.target.value)}/></label>
  <details><summary>گواهی خصوصی یا خودامضا (در صورت نیاز)</summary><label>گواهی CA معتبر (PEM، اختیاری) <textarea dir="ltr" rows={5} maxLength={32768} value={form.ca_pem} onChange={e=>field('ca_pem',e.target.value)}/></label>
  <label>بارگذاری گواهی CA <input type="file" accept=".crt,.pem,.cer" onChange={async e=>{const f=e.target.files?.[0];if(f){if(f.size>32768){setError('حجم گواهی بیش از حد مجاز است');return}try{field('ca_pem',await f.text())}catch{setError('خواندن گواهی ممکن نیست')}}}}/></label>
  </details><p>اتصال جدید پیش از ذخیره با HTTPS معتبر بررسی می‌شود. برای گواهی خصوصی، تنظیمات گواهی را باز کنید. راه‌اندازی خودکار API هنوز فعال نیست.</p>
