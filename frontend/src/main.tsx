@@ -69,6 +69,8 @@ function App(){
  const [customerDraft,setCustomerDraft]=useState({name:'',phone:''});
  const [planDraft,setPlanDraft]=useState({name:'',profile:'',price:0,duration_days:30,currency:'IRR'});
  const [saleDraft,setSaleDraft]=useState({customer_id:0,plan_id:0,router_username:'',paid:0});
+ const [userCreatePlanId,setUserCreatePlanId]=useState(0);
+ const [userCreateDraft,setUserCreateDraft]=useState({name:'',password:'',group:'default',shared_users:1});
  const [paymentDraft,setPaymentDraft]=useState({sale_id:0,amount:0,method:'manual',reference:''});
  const [resellerDraft,setResellerDraft]=useState({username:'',password:'',name:'',phone:'',commission_bps:0,wallet_currency:'IRR'});
  const [creditDraft,setCreditDraft]=useState({reseller_id:0,amount:0,description:'شارژ اعتبار نماینده'});
@@ -164,6 +166,12 @@ function App(){
  async function createBusinessPlan(e:React.FormEvent){e.preventDefault();await run(async()=>{
    await api('/api/crm/business/plans',token,'POST',{...planDraft,router_id:businessRouterId});
    setBusinessPlans(await api<BusinessPlan[]>('/api/crm/business/plans',token));setNotice('پلن فروش به کاتالوگ اضافه شد.');
+ })}
+ async function createPlanUser(e:React.FormEvent){e.preventDefault();await run(async()=>{
+   await api('/api/crm/business/plans/'+userCreatePlanId+'/users',token,'POST',userCreateDraft);
+   setSaleDraft(v=>({...v,plan_id:userCreatePlanId,router_username:userCreateDraft.name}));
+   setUserCreateDraft({name:'',password:'',group:'default',shared_users:1});
+   setNotice('کاربر در User Manager ساخته شد و نام کاربری و پلن در فرم فروش قرار گرفت. رمز عبور در CRM ذخیره نمی‌شود؛ آن را جداگانه در اختیار مشترک قرار دهید.');
  })}
  async function createSale(e:React.FormEvent){e.preventDefault();await run(async()=>{
    await api('/api/crm/business/sales',token,'POST',{...saleDraft,idempotency_key:crypto.randomUUID().replace(/-/g,'')});
