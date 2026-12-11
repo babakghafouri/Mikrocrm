@@ -44,6 +44,7 @@ def test_read_only_snapshot(configured,monkeypatch):
         return httpx.Response(200,json={
             "/rest/system/identity":{"name":"lab"},
             "/rest/system/resource":{"version":"7.25.2"},
+            "/rest/user-manager":{"enabled":"yes","use-profiles":"yes"},
             "/rest/user-manager/user":[{"name":"demo","password":"upstream-secret"}],
             "/rest/user-manager/profile":[{"name":"monthly"}],
         }[request.url.path])
