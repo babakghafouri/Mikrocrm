@@ -670,13 +670,12 @@ def accounting_summary(start_date: date | None = None, end_date: date | None = N
                  AND (%s IS NULL OR created_at::date <= %s)""",
             (start_date,start_date,end_date,end_date),
         ).fetchone()
-        resellers = conn.execute(
-            """SELECT count(*) AS reseller_count,
-                      COALESCE(sum(balance),0) AS total_wallet_balance
-               FROM (SELECT r.id,COALESCE(sum(l.delta),0) AS balance
-                     FROM crm_resellers r LEFT JOIN crm_reseller_ledger l ON l.reseller_id=r.id
-                     GROUP BY r.id) x"""
-        ).fetchone()
+        resellers = conn.execute("SELECT count(*) AS reseller_count FROM crm_resellers").fetchone()
+        wallet_balances = conn.execute(
+            """SELECT r.wallet_currency AS currency,COALESCE(sum(l.delta),0) AS balance
+               FROM crm_resellers r LEFT JOIN crm_reseller_ledger l ON l.reseller_id=r.id
+               GROUP BY r.wallet_currency ORDER BY r.wallet_currency"""
+        ).fetchall()
         commissions = conn.execute(
             """SELECT COALESCE(sum(delta),0) AS total
                FROM crm_reseller_ledger
@@ -687,6 +686,7 @@ def accounting_summary(start_date: date | None = None, end_date: date | None = N
         ).fetchone()
         return {"period":{"start_date":start_date,"end_date":end_date},
                 "sales":sales,"payments":payments,"resellers":resellers,
+                "reseller_wallet_balances":wallet_balances,
                 "reseller_commissions":commissions}
 
 @api.get("/accounting/ledger", dependencies=[Depends(require_roles("admin","manager"))])
@@ -732,7 +732,7 @@ def sales_by_plan(start_date: date | None = None, end_date: date | None = None):
 def reseller_performance():
     with db() as conn:
         return conn.execute(
-            """SELECT r.id,r.name,u.username,r.commission_bps,r.is_active,
+            """SELECT r.id,r.name,u.username,r.commission_bps,r.wallet_currency,r.is_active,
                       COALESCE((SELECT sum(s.amount) FROM crm_sales s
                                 WHERE s.reseller_id=r.id AND s.status <> 'cancelled'),0) AS sales_amount,
                       (SELECT count(*) FROM crm_sales s
