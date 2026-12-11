@@ -331,18 +331,19 @@ def _refund_reseller_wallet(sale_id: int, actor_name: str, attempt: int):
         ).fetchone()
         if not sale or not sale["reseller_id"] or not sale["wallet_charged"]:
             return
-        conn.execute(
-            """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
-               VALUES (%s,%s,'adjustment',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
-            (sale["reseller_id"],sale["amount"],"Refund after failed provisioning",sale_id,"sale-refund-debit-"+str(sale_id)+"-"+str(attempt),actor_name),
-        )
-        commission = sale["amount"] * (sale["commission_bps"] or 0) // 10000
-        if commission:
+        if sale["amount"] > 0:
             conn.execute(
                 """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
-                   VALUES (%s,%s,'commission',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
-                (sale["reseller_id"],-commission,"Reverse commission after failed provisioning",sale_id,"sale-refund-commission-"+str(sale_id)+"-"+str(attempt),actor_name),
+                   VALUES (%s,%s,'adjustment',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
+                (sale["reseller_id"],sale["amount"],"Refund after failed provisioning",sale_id,"sale-refund-debit-"+str(sale_id)+"-"+str(attempt),actor_name),
             )
+            commission = sale["amount"] * (sale["commission_bps"] or 0) // 10000
+            if commission:
+                conn.execute(
+                    """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
+                       VALUES (%s,%s,'commission',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
+                    (sale["reseller_id"],-commission,"Reverse commission after failed provisioning",sale_id,"sale-refund-commission-"+str(sale_id)+"-"+str(attempt),actor_name),
+                )
         conn.execute("UPDATE crm_sales SET wallet_charged=false WHERE id=%s", (sale_id,))
 
 def _provision_sale(sale_id: int, actor_name: str):
