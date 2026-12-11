@@ -306,8 +306,8 @@ function App(){
  <label>حجم آپلود (Bytes)<input type="number" min="0" value={limitationDraft.upload_limit} onChange={e=>setLimitationDraft(v=>({...v,upload_limit:Number(e.target.value)}))}/></label>
  <label>حجم کل (Bytes)<input type="number" min="0" value={limitationDraft.transfer_limit} onChange={e=>setLimitationDraft(v=>({...v,transfer_limit:Number(e.target.value)}))}/></label>
  <label>سقف زمان اتصال<input value={limitationDraft.uptime_limit} onChange={e=>setLimitationDraft(v=>({...v,uptime_limit:e.target.value}))}/></label>
- <label>سرعت دریافت (آپلود کاربر، RX)<input value={limitationDraft.rate_limit_rx} onChange={e=>setLimitationDraft(v=>({...v,rate_limit_rx:e.target.value}))}/></label>
- <label>سرعت ارسال (دانلود کاربر، TX)<input value={limitationDraft.rate_limit_tx} onChange={e=>setLimitationDraft(v=>({...v,rate_limit_tx:e.target.value}))}/></label>
+ <label>سرعت آپلود کاربر (RX)<input value={limitationDraft.rate_limit_rx} onChange={e=>setLimitationDraft(v=>({...v,rate_limit_rx:e.target.value}))}/></label>
+ <label>سرعت دانلود کاربر (TX)<input value={limitationDraft.rate_limit_tx} onChange={e=>setLimitationDraft(v=>({...v,rate_limit_tx:e.target.value}))}/></label>
  <label>توضیحات<input value={limitationDraft.comment} onChange={e=>setLimitationDraft(v=>({...v,comment:e.target.value}))}/></label>
  <button disabled={busy}>ساخت محدودیت</button></form>
  <h3>محدودیت‌های موجود ({limitations.length})</h3>{limitations.map(l=><div key={l['.id']}><b>{l.name}</b><p>دانلود: {l['download-limit']||'0'} · آپلود: {l['upload-limit']||'0'} · کل: {l['transfer-limit']||'0'}</p><button disabled={busy} onClick={()=>{if(window.confirm('محدودیت حذف شود؟'))run(async()=>{await api(base+'/'+selectedRouterId+'/limitations/'+encodeURIComponent(l['.id']),token,'DELETE');setLimitations(await api<Limitation[]>(base+'/'+selectedRouterId+'/limitations',token));setNotice('محدودیت حذف شد.')})}}>حذف محدودیت</button></div>)}
