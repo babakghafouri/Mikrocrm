@@ -9,6 +9,12 @@ type Profile = {'.id':string;name:string;'name-for-users'?:string;comment?:strin
 type Limitation = {'.id':string;name:string;comment?:string;'download-limit'?:string;'upload-limit'?:string;'transfer-limit'?:string;'uptime-limit'?:string};
 type ProfileLink = {'.id':string;profile:string;limitation:string;weekdays?:string};
 type Assignment = {'.id':string;user:string;profile:string;'end-time'?:string;state?:string};
+type Customer = {id:number;name:string;phone:string};
+type BusinessPlan = {id:number;router_id:string;name:string;profile:string;price:number;duration_days:number;currency:string;is_active:boolean};
+type SaleRow = {id:number;customer_id:number;plan_id:number;amount:number;paid:number;status:string;router_username:string;plan_name:string;currency:string};
+type Subscription = {id:number;sale_id:number;router_id:string;router_username:string;profile_name:string;assignment_id:string;state:string;router_end_time:string;customer_name:string;plan_name:string};
+type Reseller = {id:number;user_id:number;name:string;phone:string;commission_bps:number;is_active:boolean;username:string;balance:number};
+type LedgerRow = {id:number;kind:string;delta:number;detail:string;reference:string;actor:string;created_at:string;sale_id:number};
 const blank:Form={label:'',host:'',port:443,service_role:'both',username:'',password:'',ca_pem:''};
 const base='/api/crm/router-inventory';
 
@@ -50,7 +56,56 @@ function App(){
  const [limitationDraft,setLimitationDraft]=useState({name:'',comment:'',download_limit:0,upload_limit:0,transfer_limit:0,uptime_limit:'00:00:00',rate_limit_rx:'',rate_limit_tx:'',reset_counters_interval:'disabled'});
  const [linkDraft,setLinkDraft]=useState({profile:'',limitation:''});
  const [assignmentDraft,setAssignmentDraft]=useState({username:'',profile:''});
+ const [customers,setCustomers]=useState<Customer[]>([]);
+ const [businessPlans,setBusinessPlans]=useState<BusinessPlan[]>([]);
+ const [businessSales,setBusinessSales]=useState<SaleRow[]>([]);
+ const [subscriptions,setSubscriptions]=useState<Subscription[]>([]);
+ const [resellers,setResellers]=useState<Reseller[]>([]);
+ const [businessProfiles,setBusinessProfiles]=useState<Profile[]>([]);
+ const [businessRouterId,setBusinessRouterId]=useState('');
+ const [customerDraft,setCustomerDraft]=useState({name:'',phone:''});
+ const [planDraft,setPlanDraft]=useState({name:'',profile:'',price:0,duration_days:30,currency:'IRR'});
+ const [saleDraft,setSaleDraft]=useState({customer_id:0,plan_id:0,router_username:'',paid:0});
+ const [paymentDraft,setPaymentDraft]=useState({sale_id:0,amount:0,method:'manual',reference:''});
+ const [resellerDraft,setResellerDraft]=useState({username:'',password:'',name:'',phone:'',commission_bps:0});
+ const [creditDraft,setCreditDraft]=useState({reseller_id:0,amount:0,description:'شارژ اعتبار نماینده'});
+ const [selectedLedger,setSelectedLedger]=useState<LedgerRow[]>([]);
+ const [accounting,setAccounting]=useState<any>(null);
+ const [accountingLedger,setAccountingLedger]=useState<LedgerRow[]>([]);
+ const [renewalDraft,setRenewalDraft]=useState({subscription_id:0,paid:0});
  useEffect(()=>{fetch('/api/ready').then(r=>setStatus(r.ok?'آماده':'دیتابیس در دسترس نیست')).catch(()=>setStatus('ارتباط برقرار نیست'));},[]);
+ useEffect(()=>{
+   if(!token)return;
+   const load=async()=>{
+     try{
+       if(page==='customers')setCustomers(await api<Customer[]>('/api/crm/customers',token));
+       if(page==='sales'){
+         const result=await Promise.all([
+           api<Customer[]>('/api/crm/customers',token),
+           api<BusinessPlan[]>('/api/crm/business/plans',token),
+           api<SaleRow[]>('/api/crm/business/sales',token),
+           api<Subscription[]>('/api/crm/business/subscriptions',token)
+         ]);
+         setCustomers(result[0]);setBusinessPlans(result[1]);setBusinessSales(result[2]);setSubscriptions(result[3]);
+         if(!businessRouterId&&rows.length)setBusinessRouterId(rows[0].id);
+       }
+       if(page==='resellers')setResellers(await api<Reseller[]>('/api/crm/business/resellers',token));
+       if(page==='accounting'){
+         const result=await Promise.all([
+           api<any>('/api/crm/business/accounting/summary',token),
+           api<LedgerRow[]>('/api/crm/business/accounting/ledger',token)
+         ]);
+         setAccounting(result[0]);setAccountingLedger(result[1]);
+       }
+     }catch(e){setError(e instanceof Error?e.message:'خطا در دریافت اطلاعات صفحه')}
+   };
+   void load();
+ },[token,page]);
+ useEffect(()=>{
+   if(!token||page!=='sales'||!businessRouterId)return;
+   api<Profile[]>(base+'/'+businessRouterId+'/profiles',token)
+     .then(setBusinessProfiles).catch(e=>setError(e instanceof Error?e.message:'خطا در دریافت پروفایل‌های روتر'));
+ },[token,page,businessRouterId]);
  useEffect(()=>{
    if(!token||page!=='profiles'||!selectedRouterId)return;
    Promise.all([
