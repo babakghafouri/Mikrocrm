@@ -46,6 +46,9 @@ ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS wallet_charged boolean NOT NULL D
 ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS last_error text NOT NULL DEFAULT '';
 ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS initial_paid bigint NOT NULL DEFAULT 0;
 ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS provision_attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS profile_name text;
+ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS duration_days integer;
+ALTER TABLE crm_sales ADD COLUMN IF NOT EXISTS currency text NOT NULL DEFAULT 'IRR';
 CREATE TABLE IF NOT EXISTS crm_payments (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  sale_id bigint NOT NULL REFERENCES crm_sales(id),
@@ -407,15 +410,15 @@ def _provision_sale(sale_id: int, actor_name: str):
             if not any(isinstance(u,dict) and u.get("name")==sale["router_username"] for u in users):
                 raise HTTPException(404, "User Manager username does not exist on the selected router")
             profiles = client.profiles()
-            if not any(isinstance(p,dict) and p.get("name")==sale["profile"] for p in profiles):
+            if not any(isinstance(p,dict) and p.get("name")==sale["profile_name"] for p in profiles):
                 raise HTTPException(409, "Plan profile no longer exists on the selected router")
-            created = client.assign_profile(sale["router_username"], sale["profile"])
+            created = client.assign_profile(sale["router_username"], sale["profile_name"])
             assignment = created[0] if isinstance(created,list) and created else created if isinstance(created,dict) else {}
             assignment_id = str(assignment.get(".id",""))
             end_time = str(assignment.get("end-time",""))
             if not assignment_id or not end_time:
                 current = client.user_profiles(sale["router_username"])
-                matching = [x for x in current if isinstance(x,dict) and x.get("user")==sale["router_username"] and x.get("profile")==sale["profile"]]
+                matching = [x for x in current if isinstance(x,dict) and x.get("user")==sale["router_username"] and x.get("profile")==sale["profile_name"]]
                 if matching:
                     latest = matching[-1]
                     assignment_id = assignment_id or str(latest.get(".id",""))
@@ -425,7 +428,7 @@ def _provision_sale(sale_id: int, actor_name: str):
                 """INSERT INTO crm_subscriptions(sale_id,router_id,router_username,profile_name,assignment_id,state,router_end_time)
                    VALUES (%s,%s,%s,%s,%s,'running',%s)
                    ON CONFLICT (sale_id) DO UPDATE SET assignment_id=EXCLUDED.assignment_id,state='running',router_end_time=EXCLUDED.router_end_time,last_synced_at=now()""",
-                (sale_id,sale["router_id"],sale["router_username"],sale["profile"],assignment_id,end_time),
+                (sale_id,sale["router_id"],sale["router_username"],sale["profile_name"],assignment_id,end_time),
             )
             conn.execute("UPDATE crm_sales SET status='active',last_error='' WHERE id=%s", (sale_id,))
             audit(conn, actor_name, "sale_provisioned", "sale", sale_id)
@@ -479,11 +482,11 @@ def create_sale(body: SaleCreate, actor=Depends(require_roles("admin","manager",
             if customer["reseller_id"] is None and actor["role"] != "reseller":
                 conn.execute("UPDATE crm_customers SET reseller_id=%s WHERE id=%s", (reseller_id,body.customer_id))
         sale = conn.execute(
-            """INSERT INTO crm_sales(customer_id,plan_id,amount,paid,initial_paid,idempotency_key,status,reseller_id,router_id,router_username)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            """INSERT INTO crm_sales(customer_id,plan_id,amount,paid,initial_paid,idempotency_key,status,reseller_id,router_id,router_username,profile_name,duration_days,currency)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
             (body.customer_id,body.plan_id,plan["price"],body.paid,body.paid,body.idempotency_key,
              "pending_payment" if body.paid < plan["price"] else "pending_provisioning",
-             reseller_id,plan["router_id"],body.router_username),
+             reseller_id,plan["router_id"],body.router_username,plan["profile"],plan["duration_days"],plan["currency"]),
         ).fetchone()
         if body.paid:
             conn.execute(
@@ -505,14 +508,14 @@ def list_sales(actor=Depends(require_roles("admin","manager","sales","reseller")
             reseller = _reseller_for_actor(actor)
             return conn.execute(
                 """SELECT s.id,s.customer_id,s.plan_id,s.amount,s.paid,s.status,s.created_at,
-                          s.router_username,p.name AS plan_name,p.currency
+                          s.router_username,p.name AS plan_name,s.currency
                    FROM crm_sales s JOIN crm_plans p ON p.id=s.plan_id
                    WHERE s.reseller_id=%s ORDER BY s.id DESC LIMIT 500""",
                 (reseller["id"],),
             ).fetchall()
         return conn.execute(
             """SELECT s.id,s.customer_id,s.plan_id,s.amount,s.paid,s.status,s.created_at,
-                      s.router_username,p.name AS plan_name,p.currency,r.name AS reseller_name
+                      s.router_username,p.name AS plan_name,s.currency,r.name AS reseller_name
                FROM crm_sales s JOIN crm_plans p ON p.id=s.plan_id
                LEFT JOIN crm_resellers r ON r.id=s.reseller_id
                ORDER BY s.id DESC LIMIT 500"""
@@ -663,22 +666,22 @@ def accounting_summary(start_date: date | None = None, end_date: date | None = N
         raise HTTPException(422, "Start date must not be after end date")
     with db() as conn:
         sales = conn.execute(
-            """SELECT p.currency,count(*) AS sale_count,COALESCE(sum(s.amount),0) AS invoiced,
+            """SELECT s.currency,count(*) AS sale_count,COALESCE(sum(s.amount),0) AS invoiced,
                       COALESCE(sum(s.paid),0) AS received,COALESCE(sum(s.amount-s.paid),0) AS receivable
                FROM crm_sales s JOIN crm_plans p ON p.id=s.plan_id
                WHERE s.status <> 'cancelled'
                  AND (%s::date IS NULL OR s.created_at::date >= %s::date)
                  AND (%s::date IS NULL OR s.created_at::date <= %s::date)
-               GROUP BY p.currency ORDER BY p.currency""",
+               GROUP BY s.currency ORDER BY s.currency""",
             (start_date,start_date,end_date,end_date),
         ).fetchall()
         payments = conn.execute(
-            """SELECT pl.currency,count(*) AS payment_count,COALESCE(sum(pm.amount),0) AS total
+            """SELECT s.currency,count(*) AS payment_count,COALESCE(sum(pm.amount),0) AS total
                FROM crm_payments pm JOIN crm_sales s ON s.id=pm.sale_id
                JOIN crm_plans pl ON pl.id=s.plan_id
                WHERE (%s::date IS NULL OR pm.created_at::date >= %s::date)
                  AND (%s::date IS NULL OR pm.created_at::date <= %s::date)
-               GROUP BY pl.currency ORDER BY pl.currency""",
+               GROUP BY s.currency ORDER BY s.currency""",
             (start_date,start_date,end_date,end_date),
         ).fetchall()
         resellers = conn.execute("SELECT count(*) AS reseller_count FROM crm_resellers").fetchone()
@@ -708,7 +711,7 @@ def accounting_ledger(start_date: date | None = None, end_date: date | None = No
     with db() as conn:
         return conn.execute(
             """SELECT 'payment' AS kind,pm.id,pm.amount AS delta,pm.method AS detail,
-                      pm.reference,pm.received_by AS actor,pm.created_at,pm.sale_id,pl.currency
+                      pm.reference,pm.received_by AS actor,pm.created_at,pm.sale_id,s.currency
                FROM crm_payments pm JOIN crm_sales s ON s.id=pm.sale_id
                JOIN crm_plans pl ON pl.id=s.plan_id
                WHERE (%s::date IS NULL OR pm.created_at::date >= %s::date)
@@ -729,7 +732,7 @@ def sales_by_plan(start_date: date | None = None, end_date: date | None = None):
         raise HTTPException(422, "Start date must not be after end date")
     with db() as conn:
         return conn.execute(
-            """SELECT p.id AS plan_id,p.name AS plan_name,p.currency,
+            """SELECT p.id AS plan_id,p.name AS plan_name,s.currency,
                       count(s.id) AS sales,COALESCE(sum(s.amount),0) AS invoiced,
                       COALESCE(sum(s.paid),0) AS received,
                       COALESCE(sum(s.amount-s.paid),0) AS receivable
@@ -737,7 +740,7 @@ def sales_by_plan(start_date: date | None = None, end_date: date | None = None):
                  AND s.status <> 'cancelled'
                  AND (%s::date IS NULL OR s.created_at::date >= %s::date)
                  AND (%s::date IS NULL OR s.created_at::date <= %s::date)
-               GROUP BY p.id,p.name,p.currency ORDER BY invoiced DESC,p.name""",
+               GROUP BY p.id,p.name,s.currency ORDER BY invoiced DESC,p.name""",
             (start_date,start_date,end_date,end_date),
         ).fetchall()
 
