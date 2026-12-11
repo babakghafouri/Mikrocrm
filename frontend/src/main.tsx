@@ -145,6 +145,52 @@ function App(){
    await api(base+'/'+selectedRouterId+'/users/'+encodeURIComponent(assignmentDraft.username)+'/profiles',token,'POST',{profile:assignmentDraft.profile});
    await loadAssignments();setNotice('پروفایل به کاربر تخصیص داده شد.');
  })}
+ async function createCustomer(e:React.FormEvent){e.preventDefault();await run(async()=>{
+   await api('/api/crm/customers',token,'POST',customerDraft);
+   setCustomerDraft({name:'',phone:''});setCustomers(await api<Customer[]>('/api/crm/customers',token));setNotice('مشترک ثبت شد.');
+ })}
+ async function createBusinessPlan(e:React.FormEvent){e.preventDefault();await run(async()=>{
+   await api('/api/crm/business/plans',token,'POST',{...planDraft,router_id:businessRouterId});
+   setBusinessPlans(await api<BusinessPlan[]>('/api/crm/business/plans',token));setNotice('پلن فروش به کاتالوگ اضافه شد.');
+ })}
+ async function createSale(e:React.FormEvent){e.preventDefault();await run(async()=>{
+   await api('/api/crm/business/sales',token,'POST',{...saleDraft,idempotency_key:crypto.randomUUID().replace(/-/g,'')});
+   const [sales,subs]=await Promise.all([api<SaleRow[]>('/api/crm/business/sales',token),api<Subscription[]>('/api/crm/business/subscriptions',token)]);
+   setBusinessSales(sales);setSubscriptions(subs);setNotice('فروش ثبت شد؛ وضعیت تأمین سرویس در فهرست فروش مشخص است.');
+ })}
+ async function recordPayment(e:React.FormEvent){e.preventDefault();await run(async()=>{
+   await api('/api/crm/business/sales/'+paymentDraft.sale_id+'/payments',token,'POST',{
+     amount:paymentDraft.amount,method:paymentDraft.method,reference:paymentDraft.reference,
+     idempotency_key:crypto.randomUUID().replace(/-/g,'')
+   });
+   const [sales,subs]=await Promise.all([api<SaleRow[]>('/api/crm/business/sales',token),api<Subscription[]>('/api/crm/business/subscriptions',token)]);
+   setBusinessSales(sales);setSubscriptions(subs);setPaymentDraft({sale_id:0,amount:0,method:'manual',reference:''});setNotice('دریافت وجه ثبت شد و در صورت تسویه، تأمین سرویس انجام شد.');
+ })}
+ async function renewSubscription(e:React.FormEvent){e.preventDefault();await run(async()=>{
+   await api('/api/crm/business/subscriptions/'+renewalDraft.subscription_id+'/renew',token,'POST',{
+     paid:renewalDraft.paid,idempotency_key:crypto.randomUUID().replace(/-/g,'')
+   });
+   const [sales,subs]=await Promise.all([api<SaleRow[]>('/api/crm/business/sales',token),api<Subscription[]>('/api/crm/business/subscriptions',token)]);
+   setBusinessSales(sales);setSubscriptions(subs);setNotice('درخواست تمدید ثبت شد.');
+ })}
+ async function cancelSubscription(id:number){if(!window.confirm('اشتراک و تخصیص پروفایل آن در User Manager لغو شود؟'))return;await run(async()=>{
+   await api('/api/crm/business/subscriptions/'+id+'/cancel',token,'POST');
+   setSubscriptions(await api<Subscription[]>('/api/crm/business/subscriptions',token));setNotice('اشتراک لغو شد.');
+ })}
+ async function createReseller(e:React.FormEvent){e.preventDefault();await run(async()=>{
+   await api('/api/crm/business/resellers',token,'POST',resellerDraft);
+   setResellerDraft({username:'',password:'',name:'',phone:'',commission_bps:0});
+   setResellers(await api<Reseller[]>('/api/crm/business/resellers',token));setNotice('حساب نماینده ایجاد شد.');
+ })}
+ async function creditReseller(e:React.FormEvent){e.preventDefault();await run(async()=>{
+   await api('/api/crm/business/resellers/'+creditDraft.reseller_id+'/credit',token,'POST',{
+     amount:creditDraft.amount,description:creditDraft.description,idempotency_key:crypto.randomUUID().replace(/-/g,'')
+   });
+   setResellers(await api<Reseller[]>('/api/crm/business/resellers',token));setNotice('اعتبار نماینده شارژ شد.');
+ })}
+ async function showResellerLedger(id:number){await run(async()=>{
+   setSelectedLedger(await api<LedgerRow[]>('/api/crm/business/resellers/'+id+'/ledger',token));
+ })}
  function logout(){setToken('');setRows([]);setChecks({});setPage('dashboard');setSnapshot(null);setTested('');setTestedId('');clear();setPassword('');setNotice('');setError('')}
  async function login(e:React.FormEvent){e.preventDefault();await run(async()=>{
    const result=await api<{access_token:string}>('/api/auth/login','','POST',{username,password});
