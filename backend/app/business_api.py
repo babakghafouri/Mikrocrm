@@ -1,7 +1,7 @@
 """Business workflows: plans, manual sales, subscriptions, resellers and accounting."""
 from datetime import date
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, SecretStr
 
 from app.core import db, require_roles
@@ -843,4 +843,27 @@ def reseller_performance():
                                 WHERE l.reseller_id=r.id),0) AS wallet_balance
                FROM crm_resellers r JOIN crm_users u ON u.id=r.user_id
                ORDER BY sales_amount DESC,r.name"""
+        ).fetchall()
+
+@api.get("/audit", dependencies=[Depends(require_roles("admin"))])
+def audit_events(limit: int = Query(default=100, ge=1, le=500)):
+    """Return a bounded, read-only view of security, router and business audit events."""
+    with db() as conn:
+        return conn.execute(
+            """SELECT * FROM (
+                   SELECT 'security'::text AS category,id,actor_username AS actor,
+                          event_type AS action,subject_username AS entity,success,created_at
+                   FROM crm_security_audit
+                   UNION ALL
+                   SELECT 'router'::text AS category,id,actor,action,router_id AS entity,
+                          true AS success,created_at
+                   FROM crm_router_audit
+                   UNION ALL
+                   SELECT 'business'::text AS category,id,actor,action,
+                          entity_type || ':' || entity_id AS entity,true AS success,created_at
+                   FROM crm_business_audit
+               ) AS events
+               ORDER BY created_at DESC,id DESC
+               LIMIT %s""",
+            (limit,),
         ).fetchall()
