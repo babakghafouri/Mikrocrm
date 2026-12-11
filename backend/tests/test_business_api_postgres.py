@@ -79,11 +79,22 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert partial.status_code == 201, partial.text
     assert partial.json()["status"] == "pending_payment"
     sale_id = partial.json()["id"]
+    # Later plan edits must not change an already invoiced plan or its payment response.
+    changed = client.patch(f"/api/crm/business/plans/{plan_id}", headers=headers, json={
+        "profile":"new-profile", "name":"New plan", "duration_days":60, "currency":"EUR",
+    })
+    assert changed.status_code == 200
     paid = client.post(f"/api/crm/business/sales/{sale_id}/payments",headers=headers,json={
         "amount":60000,"method":"cash","reference":"cash desk",
         "idempotency_key":"payment-rest-key-0001"})
     assert paid.status_code == 201, paid.text
     assert paid.json()["status"] == "active"
+    assert (paid.json()["profile_name"], paid.json()["plan_name"],
+            paid.json()["duration_days"], paid.json()["currency"]) == ("basic-30d", "30 Day Basic", 30, "IRR")
+    restored = client.patch(f"/api/crm/business/plans/{plan_id}", headers=headers, json={
+        "profile":"basic-30d", "name":"30 Day Basic", "duration_days":30, "currency":"IRR",
+    })
+    assert restored.status_code == 200
     payment_url = f"/api/crm/business/sales/{sale_id}/payments"
     payment_payload = {
         "amount":60000,"method":"cash","reference":"cash desk",
@@ -210,6 +221,29 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert cancelled.status_code == 200
     cancelled_subs = client.get("/api/crm/business/subscriptions",headers=headers).json()
     assert next(x for x in cancelled_subs if x["id"] == renewed_sub["id"])["state"] == "cancelled"
+    # Change the rate after posting commission but before provisioning fails.
+    # The reversal must match the posted amount, not the current percentage.
+    class FailingRouter(FakeRouter):
+        def assign_profile(self, username, profile):
+            with biz.db() as conn:
+                conn.execute("UPDATE crm_resellers SET commission_bps=2000 WHERE id=%s", (reseller_id,))
+            raise RuntimeError("synthetic router failure")
+
+    client.post(f"/api/crm/business/resellers/{reseller_id}/credit", headers=headers, json={
+        "amount":100000, "description":"Refund scenario", "idempotency_key":"reseller-credit-key-03",
+    }).raise_for_status()
+    monkeypatch.setattr(biz, "router_client", lambda row: FailingRouter())
+    failed = client.post("/api/crm/business/sales", headers=headers, json={
+        "customer_id":reseller_customer_id, "plan_id":plan_id, "router_username":"subscriber01",
+        "paid":100000, "reseller_id":reseller_id, "idempotency_key":"reseller-sale-key-failure",
+    })
+    assert failed.status_code == 201 and failed.json()["status"] == "provisioning_failed", failed.text
+    with biz.db() as conn:
+        deltas = [v["delta"] for v in conn.execute(
+            "SELECT delta FROM crm_reseller_ledger WHERE sale_id=%s ORDER BY id", (failed.json()["id"],)
+        ).fetchall()]
+    assert deltas == [-100000, 5000, 100000, -5000]
+
     password_change = client.post("/api/auth/change-password",headers=headers,json={
         "current_password":"integration-only-password","new_password":"integration-password-rotated"})
     assert password_change.status_code == 200

@@ -172,12 +172,9 @@ def _reseller_for_actor(actor):
 
 def _sale_view(conn, sale_id):
     return conn.execute(
-        """SELECT s.*, c.name AS customer_name, p.name AS plan_name,
-                  p.profile AS profile_name, p.currency,
-                  r.name AS reseller_name
+        """SELECT s.*, c.name AS customer_name, r.name AS reseller_name
            FROM crm_sales s
            JOIN crm_customers c ON c.id=s.customer_id
-           JOIN crm_plans p ON p.id=s.plan_id
            LEFT JOIN crm_resellers r ON r.id=s.reseller_id
            WHERE s.id=%s""",
         (sale_id,),
@@ -370,34 +367,34 @@ def reseller_ledger(reseller_id: int, actor=Depends(require_roles("admin","manag
 def _refund_reseller_wallet(sale_id: int, actor_name: str, attempt: int):
     with db() as conn:
         sale = conn.execute(
-            """SELECT s.reseller_id,s.amount,s.wallet_charged,r.commission_bps
-               FROM crm_sales s LEFT JOIN crm_resellers r ON r.id=s.reseller_id
-               WHERE s.id=%s""",
+            """SELECT reseller_id,wallet_charged,provision_attempts
+               FROM crm_sales WHERE id=%s FOR UPDATE""",
             (sale_id,),
         ).fetchone()
-        if not sale or not sale["reseller_id"] or not sale["wallet_charged"]:
+        if (not sale or not sale["reseller_id"] or not sale["wallet_charged"]
+                or sale["provision_attempts"] != attempt):
             return
-        if sale["amount"] > 0:
+        for kind, entry_type, description in (
+            ("debit", "adjustment", "Refund after failed provisioning"),
+            ("commission", "commission", "Reverse commission after failed provisioning"),
+        ):
+            suffix = f"{sale_id}-{attempt}"
             conn.execute(
                 """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
-                   VALUES (%s,%s,'adjustment',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
-                (sale["reseller_id"],sale["amount"],"Refund after failed provisioning",sale_id,"sale-refund-debit-"+str(sale_id)+"-"+str(attempt),actor_name),
+                   SELECT reseller_id,-delta,%s,%s,sale_id,%s,%s
+                   FROM crm_reseller_ledger
+                   WHERE reseller_id=%s AND sale_id=%s AND idempotency_key=%s
+                   ON CONFLICT (idempotency_key) DO NOTHING""",
+                (entry_type,description,f"sale-refund-{kind}-{suffix}",actor_name,
+                 sale["reseller_id"],sale_id,f"sale-{kind}-{suffix}"),
             )
-            commission = sale["amount"] * (sale["commission_bps"] or 0) // 10000
-            if commission:
-                conn.execute(
-                    """INSERT INTO crm_reseller_ledger(reseller_id,delta,entry_type,description,sale_id,idempotency_key,created_by)
-                       VALUES (%s,%s,'commission',%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING""",
-                    (sale["reseller_id"],-commission,"Reverse commission after failed provisioning",sale_id,"sale-refund-commission-"+str(sale_id)+"-"+str(attempt),actor_name),
-                )
         conn.execute("UPDATE crm_sales SET wallet_charged=false WHERE id=%s", (sale_id,))
 
 def _provision_sale(sale_id: int, actor_name: str):
     with db() as conn:
         sale = conn.execute(
-            """SELECT s.*,p.profile,p.duration_days,p.router_id,p.name AS plan_name,p.currency,
-                      p.is_active,r.is_active AS reseller_active,r.commission_bps,r.wallet_currency
-               FROM crm_sales s JOIN crm_plans p ON p.id=s.plan_id
+            """SELECT s.*,r.is_active AS reseller_active,r.commission_bps,r.wallet_currency
+               FROM crm_sales s
                LEFT JOIN crm_resellers r ON r.id=s.reseller_id
                WHERE s.id=%s FOR UPDATE OF s""",
             (sale_id,),
