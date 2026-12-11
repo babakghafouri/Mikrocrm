@@ -33,6 +33,10 @@ function App(){
  const [busy,setBusy]=useState(false);
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null);
  const [tested,setTested]=useState('');
+ const [testedId,setTestedId]=useState('');
+ const [newUserName,setNewUserName]=useState('');
+ const [newUserPassword,setNewUserPassword]=useState('');
+ const [newUserCustomer,setNewUserCustomer]=useState('admin');
  useEffect(()=>{fetch('/api/ready').then(r=>setStatus(r.ok?'آماده':'دیتابیس در دسترس نیست')).catch(()=>setStatus('ارتباط برقرار نیست'));},[]);
  async function run(task:()=>Promise<void>){
    setBusy(true);setError('');setNotice('');
@@ -41,7 +45,7 @@ function App(){
  async function refresh(t=token){setRows(await api<Router[]>(base,t))}
  function field<K extends keyof Form>(key:K,value:Form[K]){setForm(f=>({...f,[key]:value}))}
  function clear(){setForm({...blank});setEdit('');setAdvanced(false)}
- function logout(){setToken('');setRows([]);setChecks({});setPage('dashboard');setSnapshot(null);setTested('');clear();setPassword('');setNotice('');setError('')}
+ function logout(){setToken('');setRows([]);setChecks({});setPage('dashboard');setSnapshot(null);setTested('');setTestedId('');clear();setPassword('');setNotice('');setError('')}
  async function login(e:React.FormEvent){e.preventDefault();await run(async()=>{
    const result=await api<{access_token:string}>('/api/auth/login','','POST',{username,password});
    setPassword('');setToken(result.access_token);await refresh(result.access_token);
@@ -61,7 +65,13 @@ function App(){
  })}
  async function test(r:Router){await run(async()=>{
    setSnapshot(null);setTested('');setChecks(c=>({...c,[r.id]:false}));const data=await api<Snapshot>(base+'/'+r.id+'/test',token,'POST');
-   setSnapshot(data);setTested(r.label);setChecks(c=>({...c,[r.id]:true}));setNotice('ارتباط امن و احراز هویت موفق بود.');
+   setSnapshot(data);setTested(r.label);setTestedId(r.id);setChecks(c=>({...c,[r.id]:true}));setNotice('ارتباط امن و احراز هویت موفق بود.');
+ })}
+ async function createUser(e:React.FormEvent){e.preventDefault();if(!testedId)return;await run(async()=>{
+   await api(base+'/'+testedId+'/users',token,'POST',{name:newUserName,password:newUserPassword,customer:newUserCustomer});
+   setNewUserName('');setNewUserPassword('');setSnapshot(null);
+   const r=rows.find(x=>x.id===testedId);if(r)await test(r);
+   setNotice('کاربر در User Manager ایجاد شد.');
  })}
  async function remove(r:Router){
    if(!window.confirm('حذف '+r.label+' فقط از فهرست CRM؟'))return;
@@ -87,7 +97,7 @@ function App(){
  {rows.length===0&&<p>هنوز روتری از وب اضافه نشده است.</p>}
  {rows.map(r=><div key={r.id}><h3>{r.label}</h3><span>{checks[r.id]?'آخرین تست این نشست: موفق':'وضعیت اتصال: تأیید نشده در این نشست'}</span><p dir="ltr">{r.host}:{r.port} · {r.service_role}</p><button disabled={busy} onClick={()=>test(r)}>تست اتصال</button> <button disabled={busy} onClick={()=>begin(r)}>ویرایش</button> <button disabled={busy} onClick={()=>remove(r)}>حذف</button></div>)}</article>
  {snapshot&&<article><h2>نتیجه تست: {tested}</h2><p>نام روتر: {snapshot.identity.name} · نسخه: {snapshot.resource.version}</p>
- {snapshot.users&&<><h3>مشترکین ({snapshot.users.length})</h3><ul>{snapshot.users.map((u,i)=><li key={i}>{u.name} — {String(u.disabled??'')}</li>)}</ul></>}
+ {snapshot.users&&<><h3>کاربران User Manager ({snapshot.users.length})</h3><ul>{snapshot.users.map((u,i)=><li key={String(u['.id']??i)}>{u.name} — {u.disabled?'غیرفعال':'فعال'} <button type="button" disabled={busy} onClick={()=>run(async()=>{await api(base+'/'+testedId+'/users/'+encodeURIComponent(String(u['.id'])),token,'PATCH',{disabled:!u.disabled});const r=rows.find(x=>x.id===testedId);if(r)await test(r);setNotice('وضعیت کاربر تغییر کرد.')})}>{u.disabled?'فعال‌سازی':'غیرفعال‌سازی'}</button> <button type="button" disabled={busy} onClick={()=>{if(window.confirm('این کاربر از User Manager حذف شود؟'))run(async()=>{await api(base+'/'+testedId+'/users/'+encodeURIComponent(String(u['.id'])),token,'DELETE');const r=rows.find(x=>x.id===testedId);if(r)await test(r);setNotice('کاربر حذف شد.')})}}>حذف</button></li>)}</ul><form onSubmit={createUser}><label>نام کاربری جدید<input required maxLength={128} value={newUserName} onChange={e=>setNewUserName(e.target.value)}/></label><label>رمز عبور<input required type="password" autoComplete="new-password" value={newUserPassword} onChange={e=>setNewUserPassword(e.target.value)}/></label><label>Customer<input required value={newUserCustomer} onChange={e=>setNewUserCustomer(e.target.value)}/></label><button disabled={busy}>ایجاد کاربر در User Manager</button></form></>}
  {snapshot.profiles&&<><h3>پروفایل‌ها ({snapshot.profiles.length})</h3><ul>{snapshot.profiles.map((p,i)=><li key={i}>{p.name} — {p.validity}</li>)}</ul></>}</article>}
  </>}
  </section></main>;
