@@ -264,7 +264,7 @@ class ProfileLimitationInput(BaseModel):
     profile: str = Field(min_length=1, max_length=128)
     limitation: str = Field(min_length=1, max_length=128)
     from_time: str = Field(default="00:00:00", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")
-    till_time: str = Field(default="23:59:59", pattern=r"^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$")
+    till_time: str = Field(default="23:59:59", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")
     weekdays: str = Field(default="Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday", max_length=128)
     comment: str = Field(default="", max_length=255)
 
