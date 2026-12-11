@@ -94,7 +94,7 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     assert reseller.status_code == 201, reseller.text
     reseller_id = reseller.json()["id"]
     credit = client.post(f"/api/crm/business/resellers/{reseller_id}/credit",headers=headers,json={
-        "amount":200000,"description":"Initial credit","idempotency_key":"reseller-credit-key-01"})
+        "amount":100000,"description":"Initial credit","idempotency_key":"reseller-credit-key-01"})
     assert credit.status_code == 201, credit.text
     reseller_login = client.post("/api/auth/login",json={"username":"agent01","password":"very-strong-password-123"})
     assert reseller_login.status_code == 200
