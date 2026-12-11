@@ -74,6 +74,12 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
         "idempotency_key":"payment-rest-key-0001"})
     assert paid.status_code == 201, paid.text
     assert paid.json()["status"] == "active"
+    repeated = client.post("/api/crm/business/sales",headers=headers,json={
+        "customer_id":customer_id,"plan_id":plan_id,"router_username":"subscriber01",
+        "paid":40000,"idempotency_key":"sale-partial-key-0001"})
+    assert repeated.status_code == 201
+    assert repeated.json()["id"] == sale_id
+    assert repeated.json()["status"] == "active"
     subscriptions = client.get("/api/crm/business/subscriptions",headers=headers)
     assert subscriptions.status_code == 200
     assert len(subscriptions.json()) == 1
