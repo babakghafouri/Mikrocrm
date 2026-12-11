@@ -46,6 +46,7 @@ def test_real_preflight_tls(case, tmp_path, monkeypatch):
     server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     server.load_cert_chain(str(cert_path), str(key_path))
     received = []
+    handshakes = []
     errors = []
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -95,8 +96,8 @@ def test_real_preflight_tls(case, tmp_path, monkeypatch):
             thread.join(timeout=10)
         assert not thread.is_alive()
         if case == "valid":
+            assert handshakes == [True]
             assert not errors
-            assert received == [b""]
         else:
             assert not received
             assert len(errors) == 1
