@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.core import db, require_roles
 from app.auth import hash_password
-from app.router_inventory import get_inventory_row, router_client
+from app.router_inventory import UserCreate as RouterUserCreate, get_inventory_row, router_client
 
 api = APIRouter(prefix="/api/crm/business", tags=["business"])
 
@@ -224,6 +224,41 @@ def update_plan(plan_id: int, body: PlanUpdate, actor=Depends(require_roles("adm
         ).fetchone()
         audit(conn, actor["username"], "plan_update", "plan", plan_id)
         return row
+
+@api.post("/plans/{plan_id}/users", status_code=201, dependencies=[Depends(require_roles("admin","manager","sales","reseller"))])
+def create_plan_user(plan_id: int, body: RouterUserCreate, actor=Depends(require_roles("admin","manager","sales","reseller"))):
+    with db() as conn:
+        plan = conn.execute(
+            "SELECT id,router_id,profile,currency FROM crm_plans WHERE id=%s AND is_active=true",
+            (plan_id,),
+        ).fetchone()
+    if not plan:
+        raise HTTPException(404, "Active plan not found")
+    if actor["role"] == "reseller":
+        reseller = _reseller_for_actor(actor)
+        if reseller["wallet_currency"] != plan["currency"]:
+            raise HTTPException(409, "Plan currency does not match the reseller wallet currency")
+    router = get_inventory_row(plan["router_id"])
+    payload = {"name":body.name,"password":body.password.get_secret_value(),
+               "group":body.group,"shared-users":body.shared_users,"comment":body.comment}
+    try:
+        with router_client(router) as client:
+            settings = client.settings()
+            if isinstance(settings,list) and settings:
+                settings = settings[0]
+            if not isinstance(settings,dict) or not _yes(settings.get("enabled")):
+                raise HTTPException(409, "User Manager is disabled on the router")
+            if not _yes(settings.get("use-profiles")):
+                raise HTTPException(409, "User Manager profile mode is disabled on the router")
+            users = client.users()
+            if any(isinstance(user,dict) and user.get("name")==body.name for user in users):
+                raise HTTPException(409, "User Manager username already exists on this router")
+            client.create_user(payload)
+    except (httpx.HTTPError,ValueError) as exc:
+        user_manager_error(exc)
+    with db() as conn:
+        audit(conn,actor["username"],"user_create","router_user",router["id"]+":"+body.name)
+    return {"created":True,"username":body.name,"plan_id":plan_id,"router_id":router["id"]}
 
 @api.delete("/plans/{plan_id}", dependencies=[Depends(require_roles("admin","manager"))])
 def delete_plan(plan_id: int, actor=Depends(require_roles("admin","manager"))):
