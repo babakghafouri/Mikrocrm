@@ -135,6 +135,9 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
         "router_id":"router1","name":"Euro Plan","profile":"basic-30d",
         "price":10,"duration_days":30,"currency":"EUR"})
     assert euro_plan.status_code == 201
+    mismatched_user = client.post("/api/crm/business/plans/"+str(euro_plan.json()["id"])+"/users",headers=reseller_headers,json={
+        "name":"wrong_currency_user","password":"another-secure-user-password","group":"default","shared_users":1})
+    assert mismatched_user.status_code == 409
     currency_mismatch = client.post("/api/crm/business/sales",headers=reseller_headers,json={
         "customer_id":reseller_customer_id,"plan_id":euro_plan.json()["id"],
         "router_username":"subscriber01","paid":10,"idempotency_key":"reseller-currency-check-01"})
