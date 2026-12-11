@@ -365,6 +365,8 @@ def _provision_sale(sale_id: int, actor_name: str):
         ).fetchone()
         if not sale:
             raise HTTPException(404, "Sale not found")
+        if sale["status"] == "cancelled":
+            raise HTTPException(409, "Cancelled sales cannot be provisioned")
         if sale["status"] in ("active", "provisioning"):
             return _sale_view(conn, sale_id)
         attempt = sale["provision_attempts"] + 1
@@ -529,6 +531,8 @@ def add_payment(sale_id: int, body: PaymentCreate, actor=Depends(require_roles("
         sale = conn.execute("SELECT * FROM crm_sales WHERE id=%s FOR UPDATE", (sale_id,)).fetchone()
         if not sale:
             raise HTTPException(404, "Sale not found")
+        if sale["status"] == "cancelled":
+            raise HTTPException(409, "Cannot record payment for a cancelled sale")
         if actor["role"] == "reseller" and sale["reseller_id"] != _reseller_for_actor(actor)["id"]:
             raise HTTPException(403, "Cannot record payment for another reseller's sale")
         old = conn.execute("SELECT * FROM crm_payments WHERE idempotency_key=%s", (body.idempotency_key,)).fetchone()
@@ -640,6 +644,8 @@ def cancel_subscription(subscription_id: int, actor=Depends(require_roles("admin
         sub = conn.execute("SELECT * FROM crm_subscriptions WHERE id=%s FOR UPDATE", (subscription_id,)).fetchone()
     if not sub:
         raise HTTPException(404, "Subscription not found")
+    if sub["state"] == "cancelled":
+        return {"cancelled": True}
     if sub["assignment_id"]:
         try:
             router = get_inventory_row(sub["router_id"])
