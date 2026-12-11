@@ -86,6 +86,10 @@ class ActiveChange(BaseModel):
 class RoleChange(BaseModel):
     role: str = Field(pattern=r"^(admin|manager|sales|support|reseller)$")
 
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=14, max_length=256)
+
 def _db():
     from app.core import db
     return db()
@@ -133,6 +137,20 @@ def require_admin(user=Depends(current_user)):
 @router.get("/me")
 def me(user=Depends(current_user)):
     return {"id": user["id"], "username": user["username"], "role": user["role"]}
+
+@router.post("/change-password")
+def change_password(body: PasswordChange, user=Depends(current_user)):
+    with _db() as conn:
+        row = conn.execute("SELECT password_hash FROM crm_users WHERE id=%s", (user["id"],)).fetchone()
+        if not row or not verify_password(body.current_password, row["password_hash"]):
+            raise HTTPException(401, "Current password is incorrect")
+        updated = conn.execute(
+            "UPDATE crm_users SET password_hash=%s WHERE id=%s RETURNING id",
+            (hash_password(body.new_password), user["id"]),
+        ).fetchone()
+    if not updated:
+        raise HTTPException(404, "User not found")
+    return {"changed": True}
 
 @router.get("/users")
 def users(_admin=Depends(require_admin)):
