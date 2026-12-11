@@ -48,6 +48,7 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
             return [{".id":"*up1","user":username,"profile":profile,"end-time":"2026-12-31 23:59:59","state":"running"}]
         def user_profiles(self, username=None):
             return [{".id":"*up1","user":username,"profile":"basic-30d","end-time":"2026-12-31 23:59:59","state":"running"}]
+        def delete_user_profile(self, assignment_id): return None
     monkeypatch.setattr(biz, "_plan_profile_exists", lambda *args: None)
     monkeypatch.setattr(biz, "router_client", lambda row: FakeRouter())
     with biz.db() as conn:
@@ -150,3 +151,13 @@ def test_plan_sale_payment_subscription_and_accounting(crm, monkeypatch):
     performance = client.get("/api/crm/business/reports/reseller-performance",headers=headers)
     assert performance.status_code == 200
     assert performance.json()[0]["sales_amount"] == 200000
+    renewed = client.post("/api/crm/business/subscriptions/1/renew",headers=headers,json={
+        "paid":100000,"idempotency_key":"renew-direct-sale-key-01"})
+    assert renewed.status_code == 201
+    assert renewed.json()["status"] == "active"
+    latest_subscriptions = client.get("/api/crm/business/subscriptions",headers=headers).json()
+    renewed_sub = next(x for x in latest_subscriptions if x["sale_id"] == renewed.json()["id"])
+    cancelled = client.post("/api/crm/business/subscriptions/"+str(renewed_sub["id"])+"/cancel",headers=headers)
+    assert cancelled.status_code == 200
+    cancelled_subs = client.get("/api/crm/business/subscriptions",headers=headers).json()
+    assert next(x for x in cancelled_subs if x["id"] == renewed_sub["id"])["state"] == "cancelled"
