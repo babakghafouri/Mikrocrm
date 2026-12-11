@@ -1,6 +1,6 @@
 from contextlib import contextmanager
 from fastapi.testclient import TestClient
-from app.auth import hash_password, verify_password, issue_token, decode_token
+from app.auth import hash_password, verify_password, issue_token, decode_token, current_user
 from app.main import app
 from app.core import authorize
 
@@ -50,5 +50,36 @@ def test_sales_role_cannot_access_financial_summary(monkeypatch):
     try:
         response = TestClient(app).get("/api/crm/summary")
         assert response.status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_change_password_verifies_old_password_and_stores_hash(monkeypatch):
+    old_hash = hash_password("old-password-is-long-enough")
+    state = {"password_hash": old_hash}
+    class Cursor:
+        def __init__(self, row): self.row = row
+        def fetchone(self): return self.row
+    class Connection:
+        def execute(self, query, params):
+            if query.startswith("SELECT password_hash"):
+                return Cursor({"password_hash":state["password_hash"]})
+            state["password_hash"] = params[0]
+            return Cursor({"id":7})
+    @contextmanager
+    def fake_db():
+        yield Connection()
+    monkeypatch.setattr("app.auth._db", fake_db)
+    app.dependency_overrides[current_user] = lambda: {"id":7,"username":"admin","role":"admin"}
+    try:
+        client = TestClient(app)
+        denied = client.post("/api/auth/change-password",json={
+            "current_password":"wrong-password","new_password":"new-password-is-long-enough"})
+        assert denied.status_code == 401
+        changed = client.post("/api/auth/change-password",json={
+            "current_password":"old-password-is-long-enough","new_password":"new-password-is-long-enough"})
+        assert changed.status_code == 200
+        assert state["password_hash"] != "new-password-is-long-enough"
+        assert verify_password("new-password-is-long-enough",state["password_hash"])
     finally:
         app.dependency_overrides.clear()

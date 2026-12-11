@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
-ROLES = {"admin", "manager", "sales", "support"}
+ROLES = {"admin", "manager", "sales", "support", "reseller"}
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 
 def _b64(data: bytes) -> str:
@@ -46,10 +46,10 @@ def verify_password(password: str, stored: str) -> bool:
     except (ValueError, TypeError, binascii.Error):
         return False
 
-def issue_token(user_id: int, role: str, username: str) -> str:
+def issue_token(user_id: int, role: str, username: str, token_version: int = 0) -> str:
     now = int(time.time())
     header = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":"), sort_keys=True).encode())
-    payload = _b64(json.dumps({"sub": str(user_id), "role": role, "username": username, "iat": now, "exp": now + 8 * 60 * 60}, separators=(",", ":"), sort_keys=True).encode())
+    payload = _b64(json.dumps({"sub": str(user_id), "role": role, "username": username, "ver": token_version, "iat": now, "exp": now + 8 * 60 * 60}, separators=(",", ":"), sort_keys=True).encode())
     signing_input = header + "." + payload
     signature = _b64(hmac.new(_jwt_secret(), signing_input.encode(), hashlib.sha256).digest())
     return signing_input + "." + signature
@@ -65,7 +65,7 @@ def decode_token(token: str):
         if not hmac.compare_digest(expected, _unb64(signature)):
             return None
         payload = json.loads(_unb64(body))
-        if int(payload["exp"]) <= int(time.time()) or int(payload["sub"]) <= 0 or payload["role"] not in ROLES:
+        if int(payload["exp"]) <= int(time.time()) or int(payload["sub"]) <= 0 or int(payload.get("ver",0)) < 0 or payload["role"] not in ROLES:
             return None
         return payload
     except (ValueError, KeyError, TypeError, json.JSONDecodeError, HTTPException, binascii.Error):
@@ -78,13 +78,17 @@ class Login(BaseModel):
 class NewUser(BaseModel):
     username: str = Field(min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.@-]+$")
     password: str = Field(min_length=14, max_length=256)
-    role: str = Field(pattern=r"^(admin|manager|sales|support)$")
+    role: str = Field(pattern=r"^(admin|manager|sales|support|reseller)$")
 
 class ActiveChange(BaseModel):
     is_active: bool
 
 class RoleChange(BaseModel):
-    role: str = Field(pattern=r"^(admin|manager|sales|support)$")
+    role: str = Field(pattern=r"^(admin|manager|sales|support|reseller)$")
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=14, max_length=256)
 
 def _db():
     from app.core import db
@@ -109,10 +113,10 @@ def bootstrap_admin():
 def login(body: Login):
     username = body.username.strip().lower()
     with _db() as conn:
-        user = conn.execute("SELECT id,username,password_hash,role,is_active FROM crm_users WHERE username=%s", (username,)).fetchone()
+        user = conn.execute("SELECT id,username,password_hash,role,is_active,token_version FROM crm_users WHERE username=%s", (username,)).fetchone()
     if not user or not user["is_active"] or not verify_password(body.password, user["password_hash"]):
         raise HTTPException(401, "Invalid username or password")
-    return {"access_token": issue_token(user["id"], user["role"], user["username"]), "token_type": "bearer", "expires_in": 28800}
+    return {"access_token": issue_token(user["id"], user["role"], user["username"], user["token_version"]), "token_type": "bearer", "expires_in": 28800}
 
 def current_user(authorization: Annotated[str | None, Header()] = None):
     token = (authorization or "").removeprefix("Bearer ").strip()
@@ -120,8 +124,8 @@ def current_user(authorization: Annotated[str | None, Header()] = None):
     if not payload:
         raise HTTPException(401, "Unauthorized")
     with _db() as conn:
-        user = conn.execute("SELECT id,username,role,is_active FROM crm_users WHERE id=%s", (int(payload["sub"]),)).fetchone()
-    if not user or not user["is_active"]:
+        user = conn.execute("SELECT id,username,role,is_active,token_version FROM crm_users WHERE id=%s", (int(payload["sub"]),)).fetchone()
+    if not user or not user["is_active"] or payload.get("ver",0) != user["token_version"]:
         raise HTTPException(401, "Unauthorized")
     return user
 
@@ -133,6 +137,20 @@ def require_admin(user=Depends(current_user)):
 @router.get("/me")
 def me(user=Depends(current_user)):
     return {"id": user["id"], "username": user["username"], "role": user["role"]}
+
+@router.post("/change-password")
+def change_password(body: PasswordChange, user=Depends(current_user)):
+    with _db() as conn:
+        row = conn.execute("SELECT password_hash FROM crm_users WHERE id=%s", (user["id"],)).fetchone()
+        if not row or not verify_password(body.current_password, row["password_hash"]):
+            raise HTTPException(401, "Current password is incorrect")
+        updated = conn.execute(
+            "UPDATE crm_users SET password_hash=%s,token_version=token_version+1 WHERE id=%s RETURNING id,token_version",
+            (hash_password(body.new_password), user["id"]),
+        ).fetchone()
+    if not updated:
+        raise HTTPException(404, "User not found")
+    return {"changed": True}
 
 @router.get("/users")
 def users(_admin=Depends(require_admin)):
@@ -156,7 +174,7 @@ def set_user_active(user_id: int, body: ActiveChange, admin=Depends(require_admi
     if user_id == admin["id"] and not body.is_active:
         raise HTTPException(409, "You cannot deactivate your own account")
     with _db() as conn:
-        user = conn.execute("UPDATE crm_users SET is_active=%s WHERE id=%s RETURNING id,username,role,is_active", (body.is_active,user_id)).fetchone()
+        user = conn.execute("UPDATE crm_users SET is_active=%s,token_version=token_version+1 WHERE id=%s RETURNING id,username,role,is_active", (body.is_active,user_id)).fetchone()
     if not user:
         raise HTTPException(404, "User not found")
     return user
@@ -166,7 +184,7 @@ def set_user_role(user_id: int, body: RoleChange, admin=Depends(require_admin)):
     if user_id == admin["id"] and body.role != "admin":
         raise HTTPException(409, "You cannot remove your own administrator role")
     with _db() as conn:
-        user = conn.execute("UPDATE crm_users SET role=%s WHERE id=%s RETURNING id,username,role,is_active", (body.role,user_id)).fetchone()
+        user = conn.execute("UPDATE crm_users SET role=%s,token_version=token_version+1 WHERE id=%s RETURNING id,username,role,is_active", (body.role,user_id)).fetchone()
     if not user:
         raise HTTPException(404, "User not found")
     return user

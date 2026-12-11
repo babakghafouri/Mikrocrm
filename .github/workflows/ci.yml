@@ -39,7 +39,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r backend/requirements.txt pytest==8.3.5
-      - run: python -m pytest -q tests/test_router_inventory_postgres.py
+      - run: python -m pytest -q tests/test_router_inventory_postgres.py tests/test_business_api_postgres.py
         working-directory: backend
   frontend:
     runs-on: ubuntu-latest
@@ -55,10 +55,22 @@ jobs:
     env:
       POSTGRES_PASSWORD: ci-only-password
       CRM_JWT_SECRET: ci-only-secret-for-compose-validation-only-123456789
+      CRM_ROUTER_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config -q
-      - run: docker compose up -d --build
+      - name: Build and start Compose stack with registry retry
+        run: |
+          for attempt in 1 2 3; do
+            if docker compose up -d --build; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              docker compose down -v || true
+              sleep $((attempt * 10))
+            fi
+          done
+          exit 1
       - run: curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/api/ready
       - if: always()
         run: docker compose logs && docker compose down -v
