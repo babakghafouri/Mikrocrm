@@ -718,12 +718,14 @@ def reseller_performance():
     with db() as conn:
         return conn.execute(
             """SELECT r.id,r.name,u.username,r.commission_bps,r.is_active,
-                      COALESCE(sum(DISTINCT s.amount),0) AS sales_amount,
-                      count(DISTINCT s.id) AS sales_count,
-                      COALESCE(sum(DISTINCT l.delta) FILTER (WHERE l.entry_type='commission'),0) AS commission_total,
-                      COALESCE(sum(DISTINCT l.delta),0) AS wallet_balance
+                      COALESCE((SELECT sum(s.amount) FROM crm_sales s
+                                WHERE s.reseller_id=r.id AND s.status <> 'cancelled'),0) AS sales_amount,
+                      (SELECT count(*) FROM crm_sales s
+                       WHERE s.reseller_id=r.id AND s.status <> 'cancelled') AS sales_count,
+                      COALESCE((SELECT sum(l.delta) FROM crm_reseller_ledger l
+                                WHERE l.reseller_id=r.id AND l.entry_type='commission'),0) AS commission_total,
+                      COALESCE((SELECT sum(l.delta) FROM crm_reseller_ledger l
+                                WHERE l.reseller_id=r.id),0) AS wallet_balance
                FROM crm_resellers r JOIN crm_users u ON u.id=r.user_id
-               LEFT JOIN crm_sales s ON s.reseller_id=r.id AND s.status <> 'cancelled'
-               LEFT JOIN crm_reseller_ledger l ON l.reseller_id=r.id
-               GROUP BY r.id,u.username ORDER BY sales_amount DESC,r.name"""
+               ORDER BY sales_amount DESC,r.name"""
         ).fetchall()
